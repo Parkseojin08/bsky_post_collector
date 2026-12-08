@@ -6,6 +6,8 @@
     "start": "bun run src/index.ts"
   },
   "dependencies": {
+    "@atproto/lex": "^0.8.2",
+    "@bsky/jetstream": "^1.0.0",
     "drizzle-orm": "1.0.0-rc.6",
     "express": "^5.3.0",
     "postgres": "^4.2.0"
