@@ -6,6 +6,8 @@ import { startApi } from "./api/index";
 // 수집기와 조회 API를 한 프로세스로 실행한다 (1단계 정한 내용).
 let server: Server | undefined;
 let shuttingDown = false;
+let collectorDone: Promise<void> | undefined;
+const collectorAbort = new AbortController();
 
 async function main(): Promise<void> {
   await checkDbConnection();
@@ -17,15 +19,18 @@ async function main(): Promise<void> {
   }
 
   server = await startApi(port);
-  await startCollector();
+  collectorDone = startCollector(collectorAbort.signal);
 }
 
-// 종료 순서: API 서버 닫기 → (수집기 중지: 3단계 이후) → DB 연결 닫기
+// 종료 순서: 수집기 중지 → API 서버 닫기 → DB 연결 닫기
 async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
   console.log(`[main] ${signal} 받음, 종료`);
 
+  collectorAbort.abort();
+  // 수집기가 멈출 때까지 기다린다 (최대 5초).
+  await Promise.race([collectorDone, new Promise((resolve) => setTimeout(resolve, 5000))]);
   if (server) {
     await new Promise<void>((resolve) => server!.close(() => resolve()));
   }
