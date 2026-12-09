@@ -17,13 +17,52 @@ import { runArchive, type ArchiveOptions } from "./replay";
 const BACKOFF_BASE_MS = 1_000;
 const BACKOFF_MAX_MS = 60_000;
 
+const SKIP_SUMMARY_MS = 60_000;
+
+/**
+ * 넘긴 이벤트(errors에 남기지 않는 것)를 이유별로 세고, 1분마다 한 줄로 요약해 로그로 남긴다 (7단계 이후 결정, B안).
+ * 타이머를 쓰지 않고 이벤트를 처리할 때마다 1분이 지났는지 본다. 끝날 때 flush()로 남은 것을 남긴다.
+ */
+export class SkipSummary {
+  #counts = new Map<string, number>();
+  #since: number;
+
+  constructor(
+    private readonly log: (line: string) => void = (line) => console.log(line),
+    private readonly now: () => number = Date.now,
+  ) {
+    this.#since = now();
+  }
+
+  add(reason: string): void {
+    this.#counts.set(reason, (this.#counts.get(reason) ?? 0) + 1);
+  }
+
+  /** 1분이 지났으면 요약을 남긴다. */
+  tick(): void {
+    if (this.now() - this.#since >= SKIP_SUMMARY_MS) this.flush();
+  }
+
+  flush(): void {
+    if (this.#counts.size > 0) {
+      const parts = [...this.#counts].map(([reason, n]) => `${reason} ${n}`);
+      this.log(`[collector] 넘긴 이벤트: ${parts.join(", ")}`);
+    }
+    this.#counts.clear();
+    this.#since = this.now();
+  }
+}
+
 /**
  * runJetstream에 넘길 처리 함수들. 테스트에서 같은 연결 방식을 쓰기 위해 따로 뺐다.
  * SDK는 onMalformed·onServerError를 기다리지 않는다. 그 기록을 체인에 이어 두고,
  * 다음 이벤트를 처리하기 전에 기다려서 한 번에 하나씩, 받은 순서대로 처리한다 (4-2 판단 6).
  * drain(): 아직 끝나지 않은 기록을 기다린다 (수집 루프가 끝날 때).
  */
-export function createHandlers(db: Db): Pick<JetstreamHandlers, "onEvent" | "onMalformed" | "onServerError"> & {
+export function createHandlers(
+  db: Db,
+  skips: SkipSummary = new SkipSummary(),
+): Pick<JetstreamHandlers, "onEvent" | "onMalformed" | "onServerError"> & {
   drain: () => Promise<void>;
 } {
   let pending: Promise<unknown> = Promise.resolve();
@@ -35,7 +74,9 @@ export function createHandlers(db: Db): Pick<JetstreamHandlers, "onEvent" | "onM
     onEvent: async (event, raw, receivedAt) => {
       await pending;
       try {
-        await handleEvent(db, event, raw, receivedAt);
+        const handled = await handleEvent(db, event, raw, receivedAt);
+        if (handled.result === "commit" && handled.outcome.result === "skipped") skips.add(handled.outcome.reason);
+        skips.tick();
       } catch (error) {
         // handleEvent는 예외를 던지지 않도록 만들었다. 혹시 던지면 남기고 다음 이벤트로 (4-4 판단 2).
         console.error("[collector] 처리 실패:", error);
@@ -51,6 +92,7 @@ export function createHandlers(db: Db): Pick<JetstreamHandlers, "onEvent" | "onM
     },
     drain: async () => {
       await pending;
+      skips.tick();
     },
   };
 }
@@ -202,7 +244,8 @@ export interface CollectorOptions {
 export async function runCollector(options: CollectorOptions): Promise<CollectorStop> {
   const { db, url, signal } = options;
   const backoff = options.backoff ?? backoffMs;
-  const { drain, ...handlers } = createHandlers(db);
+  const skips = new SkipSummary();
+  const { drain, ...handlers } = createHandlers(db, skips);
   const status = options.status;
   let attempt = 0;
   // 아카이브에서 받을 시작점 (있으면 실시간 연결 전에 먼저 받는다)
@@ -350,6 +393,7 @@ export async function runCollector(options: CollectorOptions): Promise<Collector
     }
   } finally {
     await drain(); // 남은 errors 기록을 마치고 끝낸다
+    skips.flush(); // 남은 넘김 요약
   }
 }
 

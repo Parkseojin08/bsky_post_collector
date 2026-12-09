@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { LiveTransport } from "@bsky/jetstream";
-import { TransactionRollbackError, eq, like, sql } from "drizzle-orm";
+import { TransactionRollbackError, and, eq, like, sql } from "drizzle-orm";
 import { closeDb, db } from "../src/db/client";
 import { errors, posts, type ErrorRow, type Post } from "../src/db/schema";
 import { runJetstream, type JetstreamEvent } from "../src/collector/jetstream";
@@ -13,6 +13,9 @@ import { handleAccount, type AccountEvent, type AccountOutcome } from "../src/co
 // 4-3 account 처리: T-15, T-16 (테스트 기획서)
 // 순서와 기대값: docs/dev-steps/4-3 account 처리.md 2장·3장·4장, 이벤트 처리 명세서 3장 account 이벤트·4장.
 // account deleted 대상 행은 CLAUDE.md "4-3 판단 1"(existing 행만, seq는 payload seq, type 그대로, delete 행 그대로).
+// errors 범위 (CLAUDE.md "7단계 이후 결정 (errors 범위, B안)"): T-16(account_deleted 행에 create·update·delete)은
+// errors에 남기지 않고 넘긴다 (outcome {result:"skipped", uri, reason}). 넘김 이유와 형식 오류가 겹치면 형식 오류만 남긴다.
+// (docs/테스트 기획서.md의 T-16 기대 결과 "errors에 기록"은 아직 B안으로 고쳐지지 않았다.)
 //
 // 입력은 데이터 형식 분석서의 create/delete/account 예시를 복사해 아래 필드만 바꿨다.
 // 공통: payload.did (account는 payload.account.did도 같이) "did:plc:abc123" -> 테스트용 did (did:plc:test4x3a~d, 실제 데이터에 없는 값)
@@ -25,7 +28,7 @@ import { handleAccount, type AccountEvent, type AccountOutcome } from "../src/co
 //     time -> "2026-12-07T07:21:00.123456Z"
 // - t16-update-account-deleted-row.json (create 예시): did -> test4x3a, operation -> "update", rkey -> "test4x3apost1",
 //     seq -> 200000012, time -> "2026-12-07T07:22:00.123456Z", record.text -> "수정한 글"
-// - extra-update-account-deleted-bad-time.json (추가): t16-update-account-deleted-row.json에서 seq -> 200000015, time -> "not-a-time" (명세서 4장 함께 담기)
+// - extra-update-account-deleted-bad-time.json (추가): t16-update-account-deleted-row.json에서 seq -> 200000015, time -> "not-a-time" (B안: 형식 오류만 남김)
 // - t16-delete-account-deleted-row.json (delete 예시): did -> test4x3a, rkey -> "test4x3apost1", seq -> 200000013,
 //     time -> "2026-12-07T07:23:00.123456Z"
 // - extra-account-deleted-no-posts.json (account 예시): did -> test4x3b (게시글 없음), payload.seq -> 200000020
@@ -130,6 +133,15 @@ async function readError(tx: Tx, outcome: CommitOutcome | AccountOutcome): Promi
   return rows[0];
 }
 
+/** 이 이벤트(원문과 seq가 같은)로 남은 errors 행 수. 넘긴 이벤트는 0이어야 한다. */
+async function errorsFor(tx: Tx, input: Input<JetstreamEvent>): Promise<number> {
+  const rows = await tx
+    .select({ n: sql<string>`count(*)` })
+    .from(errors)
+    .where(and(eq(errors.raw, input.raw), eq(errors.seq, input.event.seq)));
+  return Number(rows[0]!.n);
+}
+
 /** 테스트용 did 범위(did:plc:test4x3*)의 행만 센다. 실제 수집기가 같은 DB에 써도 흔들리지 않게 한다. */
 async function count(table: typeof posts | typeof errors, tx: Tx | typeof db = db): Promise<number> {
   const rows = await tx
@@ -162,7 +174,7 @@ describe("4-3 순서 테스트 (하나의 트랜잭션)", () => {
     account?: AccountOutcome;
     accountInput?: Input<AccountEvent>;
     rowsAfterAccount?: Post[];
-    after?: Record<"create" | "update" | "delete", { outcome: CommitOutcome; error: ErrorRow | undefined; rows: Post[]; input: Input<CommitEvent>; dp: number }>;
+    after?: Record<"create" | "update" | "delete", { outcome: CommitOutcome; errorCount: number; rows: Post[]; input: Input<CommitEvent>; dp: number }>;
     noPosts?: { outcome: AccountOutcome; before: Snap; after: Snap };
     deactivated?: { outcome: AccountOutcome; before: Snap; after: Snap; rowsBefore: Post[]; rowsAfter: Post[] };
   } = {};
@@ -201,7 +213,7 @@ describe("4-3 순서 테스트 (하나의 트랜잭션)", () => {
         const outcome = await handleCommit(tx, input.event, input.raw, input.receivedAt);
         r.after[op] = {
           outcome,
-          error: await readError(tx, outcome),
+          errorCount: await errorsFor(tx, input),
           rows: await readPostsByDid(tx, DID_A),
           input,
           dp: (await count(posts, tx)) - p0,
@@ -262,17 +274,11 @@ describe("4-3 순서 테스트 (하나의 트랜잭션)", () => {
   });
 
   for (const op of ["create", "update", "delete"] as const) {
-    test(`T-16 account_deleted 행에 ${op}: errors에 [삭제된 계정의 행에 create·update·delete], type ${op}, 행 변화 없음`, () => {
+    test(`T-16 account_deleted 행에 ${op}: 넘김(삭제된 계정의 행에 create·update·delete), errors 기록 없음, 행 변화 없음`, () => {
       const s = r.after![op];
-      expect(s.outcome.result).toBe("error");
-      const e = s.error!;
-      expect(e).toBeDefined();
-      expect(e.reason).toEqual(["삭제된 계정의 행에 create·update·delete"]);
-      expect(e.type).toBe(op);
-      expect(e.raw).toBe(s.input.raw);
-      expect(e.uri).toBe(URI_A1);
-      expect(e.did).toBe(DID_A);
-      expect(e.seq).toBe(s.input.event.seq);
+      expect(s.input.event.commit.operation).toBe(op);
+      expect(s.outcome).toEqual({ result: "skipped", uri: URI_A1, reason: "삭제된 계정의 행에 create·update·delete" });
+      expect(s.errorCount).toBe(0);
       expect(s.dp).toBe(0);
       expect(s.rows).toEqual(r.rowsAfterAccount!);
     });
@@ -324,7 +330,7 @@ describe("4-3 추가 (4-3 판단 1과 범위 밖 확인)", () => {
     expect(d2After!.seq).toBe(200000042);
   });
 
-  test("추가 account_deleted 행에 time 형식도 틀린 update: errors에 [삭제된 계정의 행에 create·update·delete, time 형식 오류], 행 변화 없음", async () => {
+  test("추가 account_deleted 행에 time 형식도 틀린 update: errors에 [time 형식 오류]만 (B안, 형식 오류만 남김), 행 변화 없음", async () => {
     const c1 = await parseCommit("t15-create-a1.json");
     const acc = await parseAccount("t15-account-deleted-a.json");
     const upd = await parseCommit("extra-update-account-deleted-bad-time.json");
@@ -336,7 +342,7 @@ describe("4-3 추가 (4-3 판단 1과 범위 밖 확인)", () => {
       return { outcome, before, after: await readPostsByDid(tx, DID_A), error: await readError(tx, outcome) };
     });
     expect(res.outcome.result).toBe("error");
-    expect(res.error?.reason).toEqual(["삭제된 계정의 행에 create·update·delete", "time 형식 오류"]);
+    expect(res.error?.reason).toEqual(["time 형식 오류"]);
     expect(res.error?.type).toBe("update");
     expect(res.error?.uri).toBe(URI_A1);
     expect(res.after).toEqual(res.before);

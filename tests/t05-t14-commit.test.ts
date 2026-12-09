@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { LiveTransport } from "@bsky/jetstream";
-import { TransactionRollbackError, eq, sql } from "drizzle-orm";
+import { TransactionRollbackError, and, eq, sql } from "drizzle-orm";
 import { closeDb, db } from "../src/db/client";
 import { errors, posts, type ErrorRow, type Post } from "../src/db/schema";
 import { runJetstream } from "../src/collector/jetstream";
@@ -12,6 +12,10 @@ import { handleCommit, type CommitEvent, type CommitOutcome } from "../src/colle
 // 4-2 commit 처리: T-05, T-06, T-07, T-08, T-09, T-10, T-11, T-14 (테스트 기획서)
 // 순서와 기대값: docs/dev-steps/4-2 commit 처리.md 3장·4장·5장, 이벤트 처리 명세서 3장·4장.
 // T-11 reason "삭제된 행에 create"와 "collection 오류"는 사용자가 정한 내용(4-2 판단 1·2)이다.
+// errors 범위 (CLAUDE.md "7단계 이후 결정 (errors 범위, B안)"): 행 상태와 순서가 안 맞는 이벤트(T-05·T-07·T-09·T-10·T-11·T-14)는
+// errors에 남기지 않고 넘긴다 (outcome {result:"skipped", uri, reason}). 행 변경 결과는 이전과 같다.
+// 넘김 이유와 형식 오류가 겹치면 형식 오류만 errors에 남긴다.
+// (docs/테스트 기획서.md의 기대 결과 "errors에 기록"은 아직 B안으로 고쳐지지 않았다.)
 //
 // 입력은 데이터 형식 분석서의 create/delete 예시를 복사해 아래 필드만 바꿨다.
 // extra-update-bad-time.json: t08-update.json에서 payload.time -> "not-a-time" (4-2 판단 4)
@@ -117,7 +121,16 @@ async function count(table: typeof posts | typeof errors, tx: Tx | typeof db = d
   return Number(rows[0]!.n);
 }
 
-type Step = { outcome: CommitOutcome; rows: Post[]; error: ErrorRow | undefined; input: Input };
+/** 이 이벤트(원문과 seq가 같은)로 남은 errors 행 수. 넘긴 이벤트는 0이어야 한다. */
+async function errorsFor(tx: Tx, input: Input): Promise<number> {
+  const rows = await tx
+    .select({ n: sql<string>`count(*)` })
+    .from(errors)
+    .where(and(eq(errors.raw, input.raw), eq(errors.seq, input.event.seq)));
+  return Number(rows[0]!.n);
+}
+
+type Step = { outcome: CommitOutcome; rows: Post[]; error: ErrorRow | undefined; errorCount: number; input: Input };
 
 let postsBefore = 0;
 let errorsBefore = 0;
@@ -154,7 +167,13 @@ describe("4-2 순서 테스트 (같은 URI, 하나의 트랜잭션)", () => {
       for (const key of Object.keys(files)) {
         const input = inputs[key]!;
         const outcome = await handleCommit(tx, input.event, input.raw, input.receivedAt);
-        steps[key] = { outcome, rows: await readPosts(tx, URI), error: await readError(tx, outcome), input };
+        steps[key] = {
+          outcome,
+          rows: await readPosts(tx, URI),
+          error: await readError(tx, outcome),
+          errorCount: await errorsFor(tx, input),
+          input,
+        };
       }
       return null;
     });
@@ -181,19 +200,12 @@ describe("4-2 순서 테스트 (같은 URI, 하나의 트랜잭션)", () => {
     expect(row.status).toBe("existing");
   });
 
-  test("T-05 같은 create를 두 번 처리: 행 1개 그대로, errors에 [이미 있는 행에 create]", () => {
+  test("T-05 같은 create를 두 번 처리: 행 1개 그대로, 넘김(이미 있는 행에 create), errors 기록 없음", () => {
     const s = steps.sameCreate!;
-    expect(s.outcome.result).toBe("error");
+    expect(s.outcome).toEqual({ result: "skipped", uri: URI, reason: "이미 있는 행에 create" });
+    expect(s.errorCount).toBe(0);
     expect(s.rows).toHaveLength(1);
     expect(s.rows).toEqual(steps.create!.rows);
-    const e = s.error!;
-    expect(e).toBeDefined();
-    expect(e.reason).toEqual(["이미 있는 행에 create"]);
-    expect(e.raw).toBe(s.input.raw);
-    expect(e.uri).toBe(URI);
-    expect(e.did).toBe(DID);
-    expect(e.seq).toBe(123456789);
-    expect(e.type).toBe("create");
   });
 
   test("T-08 저장된 게시글의 update: record·seq·updated_at 갱신, type update, created_at 그대로", () => {
@@ -226,59 +238,58 @@ describe("4-2 순서 테스트 (같은 URI, 하나의 트랜잭션)", () => {
     expect(row.record).toEqual(steps.update!.rows[0]!.record);
   });
 
-  test("T-10 삭제된 게시글의 update: errors에 [삭제된 행에 update], 행 변화 없음", () => {
+  test("T-10 삭제된 게시글의 update: 넘김(삭제된 행에 update), errors 기록 없음, 행 변화 없음", () => {
     const s = steps.updateDeleted!;
-    expect(s.outcome.result).toBe("error");
-    expect(s.error?.reason).toEqual(["삭제된 행에 update"]);
-    expect(s.error?.type).toBe("update");
-    expect(s.error?.seq).toBe(123457100);
+    expect(s.outcome).toEqual({ result: "skipped", uri: URI, reason: "삭제된 행에 update" });
+    expect(s.errorCount).toBe(0);
     expect(s.rows).toEqual(steps.delete!.rows);
   });
 
-  test("T-11 삭제된 게시글의 create: errors에 [삭제된 행에 create], 행 변화 없음", () => {
+  test("T-11 삭제된 게시글의 create: 넘김(삭제된 행에 create), errors 기록 없음, 행 변화 없음", () => {
     const s = steps.createDeleted!;
-    expect(s.outcome.result).toBe("error");
-    expect(s.error?.reason).toEqual(["삭제된 행에 create"]);
-    expect(s.error?.type).toBe("create");
-    expect(s.error?.seq).toBe(123457200);
+    expect(s.outcome).toEqual({ result: "skipped", uri: URI, reason: "삭제된 행에 create" });
+    expect(s.errorCount).toBe(0);
     expect(s.rows).toEqual(steps.delete!.rows);
   });
 
-  test("T-14 삭제된 게시글의 delete: errors에 [삭제된 행에 delete], 행 변화 없음", () => {
+  test("T-14 삭제된 게시글의 delete: 넘김(삭제된 행에 delete), errors 기록 없음, 행 변화 없음", () => {
     const s = steps.deleteDeleted!;
-    expect(s.outcome.result).toBe("error");
-    expect(s.error?.reason).toEqual(["삭제된 행에 delete"]);
-    expect(s.error?.type).toBe("delete");
-    expect(s.error?.seq).toBe(123457300);
+    expect(s.outcome).toEqual({ result: "skipped", uri: URI, reason: "삭제된 행에 delete" });
+    expect(s.errorCount).toBe(0);
     expect(s.rows).toEqual(steps.delete!.rows);
   });
 });
 
 describe("4-2 별도 입력", () => {
-  test("T-09 없는 게시글의 update: errors에 [행 없음], posts 행 생기지 않음", async () => {
+  test("T-09 없는 게시글의 update: 넘김(행 없음), errors 기록 없음, posts 행 생기지 않음", async () => {
     const input = await parseCommit("t09-update-missing-row.json");
     const uri = `at://${DID}/app.bsky.feed.post/test4x2none9`;
     const r = await inRollback(async (tx) => {
       const outcome = await handleCommit(tx, input.event, input.raw, input.receivedAt);
-      return { outcome, rows: await readPosts(tx, uri), error: await readError(tx, outcome) };
+      return { outcome, rows: await readPosts(tx, uri), errorCount: await errorsFor(tx, input) };
     });
-    expect(r.outcome.result).toBe("error");
-    expect(r.error?.reason).toEqual(["행 없음"]);
-    expect(r.error?.uri).toBe(uri);
-    expect(r.error?.type).toBe("update");
+    expect(r.outcome).toEqual({ result: "skipped", uri, reason: "행 없음" });
+    expect(r.errorCount).toBe(0);
     expect(r.rows).toHaveLength(0);
   });
 
-  test("T-07 없는 게시글의 delete: result skipped, posts·errors 행 수 변화 없음", async () => {
+  test("T-07 없는 게시글의 delete: 넘김(행 없음(delete)), posts·errors 행 수 변화 없음", async () => {
     const input = await parseCommit("t07-delete-missing-row.json");
     const uri = `at://${DID}/app.bsky.feed.post/test4x2none7`;
     const r = await inRollback(async (tx) => {
       const p0 = await count(posts, tx);
       const e0 = await count(errors, tx);
       const outcome = await handleCommit(tx, input.event, input.raw, input.receivedAt);
-      return { outcome, dp: (await count(posts, tx)) - p0, de: (await count(errors, tx)) - e0, rows: await readPosts(tx, uri) };
+      return {
+        outcome,
+        dp: (await count(posts, tx)) - p0,
+        de: (await count(errors, tx)) - e0,
+        errorCount: await errorsFor(tx, input),
+        rows: await readPosts(tx, uri),
+      };
     });
-    expect(r.outcome).toEqual({ result: "skipped", uri });
+    expect(r.outcome).toEqual({ result: "skipped", uri, reason: "행 없음(delete)" });
+    expect(r.errorCount).toBe(0);
     expect(r.dp).toBe(0);
     expect(r.de).toBe(0);
     expect(r.rows).toHaveLength(0);
@@ -334,7 +345,7 @@ describe("4-2 판단 4 (time 형식 오류)", () => {
     expect(r.after).toEqual(r.before);
   });
 
-  test("추가 없는 게시글에 time 형식도 틀린 update: errors에 [행 없음, time 형식 오류] (명세서 4장 함께 담기)", async () => {
+  test("추가 없는 게시글에 time 형식도 틀린 update: errors에 [time 형식 오류]만 (B안, 형식 오류만 남김)", async () => {
     const input = await parseCommit("extra-update-missing-row-bad-time.json");
     const uri = `at://${DID}/app.bsky.feed.post/test4x2none9`;
     const r = await inRollback(async (tx) => {
@@ -342,7 +353,7 @@ describe("4-2 판단 4 (time 형식 오류)", () => {
       return { outcome, rows: await readPosts(tx, uri), error: await readError(tx, outcome) };
     });
     expect(r.outcome.result).toBe("error");
-    expect(r.error?.reason).toEqual(["행 없음", "time 형식 오류"]);
+    expect(r.error?.reason).toEqual(["time 형식 오류"]);
     expect(r.error?.type).toBe("update");
     expect(r.rows).toHaveLength(0);
   });

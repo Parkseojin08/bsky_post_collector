@@ -8,18 +8,24 @@ import { REASON, buildUri, dbErrorReason, errorRowFromEvent, parseDatetime, reco
 // 4-2. commit 처리 (docs/dev-steps/4-2, 이벤트 처리 명세서 2장·3장·4장).
 // 형식 검사(4-1)를 통과한 commit 이벤트를 받아, URI로 행을 찾고 처리 표대로 저장·갱신·오류 기록·넘기기를 한다.
 // 게시글 행은 지우지 않는다. 처리는 한 프로세스에서 이벤트 하나씩 순서대로 한다고 가정한다.
+// errors 범위 (7단계 이후 결정, B안): errors에는 실제로 문제인 것(형식 오류, DB 오류)만 남긴다.
+// 행 상태와 순서가 안 맞는 이벤트(행 없음, 삭제된 행, 삭제된 계정의 행)와 다시 받은 이벤트(이미 있는 행에 create)는
+// errors에 남기지 않고 넘긴다 (result skipped, reason에 넘긴 이유). 행을 바꿀지 말지는 처리 표 그대로다.
 
 
-/** reason 문구 (이벤트 처리 명세서 4장, 4-2 판단 1·2). */
+/** errors reason 문구 (형식 오류) 와 넘김 이유 (이벤트 처리 명세서 4장, 4-2 판단 1·2). */
 export const COMMIT_REASON = {
+  // errors에 기록 (형식 오류)
   COLLECTION: "collection 오류",
+  BAD_TIME: "time 형식 오류",
+  // 넘김 이유 (errors에 남기지 않음)
   CREATE_EXISTING: "이미 있는 행에 create",
   CREATE_DELETED: "삭제된 행에 create",
   UPDATE_NO_ROW: "행 없음",
   UPDATE_DELETED: "삭제된 행에 update",
   DELETE_DELETED: "삭제된 행에 delete",
   ACCOUNT_DELETED: "삭제된 계정의 행에 create·update·delete",
-  BAD_TIME: "time 형식 오류",
+  DELETE_NO_ROW: "행 없음(delete)",
 } as const;
 
 /** db 또는 트랜잭션. */
@@ -30,7 +36,8 @@ export type CommitEvent = Extract<JetstreamEvent, { kind: "commit" }>;
 /** 처리 결과 (로그·테스트용). */
 export type CommitOutcome =
   | { result: "inserted" | "updated" | "deleted"; uri: string }
-  | { result: "skipped"; uri: string }
+  /** 넘김. reason은 넘긴 이유 (errors에는 남기지 않음, 로그 요약용). */
+  | { result: "skipped"; uri: string; reason: string }
   | { result: "error"; reasons: string[]; errorId: number };
 
 type RowStatus = "existing" | "delete" | "account_deleted";
@@ -50,7 +57,7 @@ async function write(db: Db, fn: (w: Db) => Promise<unknown>): Promise<{ error: 
   }
 }
 
-/** 처리 표의 "오류 기록" 칸: reason들을 errors에 기록한다 (행 상태 오류와 형식 오류는 함께 담는다, 명세서 4장). */
+/** errors에 기록한다 (형식 오류와 DB 오류만). */
 async function fail(
   db: Db,
   event: CommitEvent,
@@ -95,15 +102,15 @@ export async function handleCommit(
   // try/catch는 write() 안에만 둔다. errors 기록(fail) 실패는 잡지 않고 그대로 던진다.
   switch (commit.operation) {
       case "create": {
-        const reasons: string[] = [];
-        // 행 상태 오류
-        if (status === "existing") reasons.push(COMMIT_REASON.CREATE_EXISTING);
-        else if (status !== undefined) reasons.push(deletedReason(status, COMMIT_REASON.CREATE_DELETED)!);
-        // 형식 오류. 4-1 검사를 통과했으면 생기지 않는다. 검사 없이 불렸을 때를 위해 한 번 더 확인한다.
+        // 형식 오류가 먼저다 (넘김 이유와 겹치면 형식 오류만 errors에). 4-1 검사를 통과했으면 생기지 않는다.
         const record = commit.record as Record<string, unknown>;
         const createdAt = parseDatetime(record.createdAt);
-        if (createdAt === null) reasons.push(REASON.BAD_CREATED_AT);
-        if (reasons.length > 0 || createdAt === null) return fail(db, event, raw, receivedAt, reasons);
+        if (createdAt === null) return fail(db, event, raw, receivedAt, REASON.BAD_CREATED_AT);
+        // 행 상태가 안 맞으면 넘긴다 (다시 받음, 삭제된 행, 삭제된 계정의 행)
+        if (status === "existing") return { result: "skipped", uri, reason: COMMIT_REASON.CREATE_EXISTING };
+        if (status !== undefined) {
+          return { result: "skipped", uri, reason: deletedReason(status, COMMIT_REASON.CREATE_DELETED)! };
+        }
         const failed = await write(db, (w) => w.insert(posts).values({
           uri,
           did: event.did,
@@ -119,15 +126,15 @@ export async function handleCommit(
       }
 
       case "update": {
-        const reasons: string[] = [];
-        // 행 상태 오류
-        if (status === undefined) reasons.push(COMMIT_REASON.UPDATE_NO_ROW);
-        else if (status !== "existing") reasons.push(deletedReason(status, COMMIT_REASON.UPDATE_DELETED)!);
         // 형식 오류: updated_at은 이벤트의 time. SDK·4-1 모두 time을 검사하지 않으므로 여기서 검사한다 (4-2 판단 4).
-        // 행 상태 오류와 함께 있으면 둘 다 담는다 (명세서 4장).
+        // 넘김 이유와 겹치면 형식 오류만 errors에 남긴다.
         const updatedAt = parseDatetime(event.time);
-        if (updatedAt === null) reasons.push(COMMIT_REASON.BAD_TIME);
-        if (reasons.length > 0 || updatedAt === null) return fail(db, event, raw, receivedAt, reasons);
+        if (updatedAt === null) return fail(db, event, raw, receivedAt, COMMIT_REASON.BAD_TIME);
+        // 행 상태가 안 맞으면 넘긴다 (행 없음, 삭제된 행, 삭제된 계정의 행)
+        if (status === undefined) return { result: "skipped", uri, reason: COMMIT_REASON.UPDATE_NO_ROW };
+        if (status !== "existing") {
+          return { result: "skipped", uri, reason: deletedReason(status, COMMIT_REASON.UPDATE_DELETED)! };
+        }
         const failed = await write(db, (w) => w
           .update(posts)
           .set({
@@ -142,9 +149,9 @@ export async function handleCommit(
       }
 
       case "delete": {
-        if (status === undefined) return { result: "skipped", uri };
+        if (status === undefined) return { result: "skipped", uri, reason: COMMIT_REASON.DELETE_NO_ROW };
         if (status !== "existing") {
-          return fail(db, event, raw, receivedAt, deletedReason(status, COMMIT_REASON.DELETE_DELETED)!);
+          return { result: "skipped", uri, reason: deletedReason(status, COMMIT_REASON.DELETE_DELETED)! };
         }
         const failed = await write(db, (w) => w
           .update(posts)

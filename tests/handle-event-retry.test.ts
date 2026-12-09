@@ -10,6 +10,10 @@ import { runJetstream, type JetstreamEvent } from "../src/collector/jetstream";
 // 4-4 판단 2: errors 기록이 실패했을 때 다시 기록하는 경로 (DB 없이 가짜 db로 확인).
 // 실제 DB 트랜잭션 안에서는 첫 실패 뒤 트랜잭션이 중단돼 재시도가 반드시 실패하므로 가짜 db를 쓴다.
 // 가짜 db: posts 조회는 항상 빈 결과, errors insert는 정해진 횟수만큼 실패한 뒤 성공하고 넣은 행을 모은다.
+// 4-2 경로 입력: errors 범위 B안(CLAUDE.md "7단계 이후 결정")으로 "행 없음" update는 errors에 기록하지 않고 넘기므로,
+// errors에 기록되는 time 형식 오류 update(extra-update-bad-time.json)를 쓴다.
+// extra-update-bad-time.json: t08-update.json(데이터 형식 분석서 create 예시 기반)에서 payload.time -> "not-a-time".
+// 가짜 db의 select는 빈 결과라 행이 없지만, 형식 오류가 넘김 이유보다 먼저라 reason은 ["time 형식 오류"]다.
 
 function fakeDb(failInserts: number, failMessage = "가짜 DB 오류", failTransaction = false) {
   const inserted: NewErrorRow[] = [];
@@ -58,19 +62,19 @@ async function parse(raw: string): Promise<JetstreamEvent> {
   return parsed;
 }
 
-const updateMissingRow = readFileSync(join(import.meta.dir, "fixtures", "t09-update-missing-row.json"), "utf8");
+const updateBadTime = readFileSync(join(import.meta.dir, "fixtures", "extra-update-bad-time.json"), "utf8");
 
 describe("4-4 errors 재기록", () => {
   test("4-2 안의 errors 기록이 한 번 실패하면 원래 reason·type을 지키고 DB 오류 메시지를 덧붙여 다시 기록", async () => {
     const { db, inserted } = fakeDb(1);
-    const event = await parse(updateMissingRow);
-    const outcome = await handleEvent(db, event, updateMissingRow, new Date());
+    const event = await parse(updateBadTime);
+    const outcome = await handleEvent(db, event, updateBadTime, new Date());
 
     expect(outcome.result).toBe("failed");
     expect(inserted).toHaveLength(1);
-    expect(inserted[0]!.reason).toEqual(["행 없음", "가짜 DB 오류"]);
+    expect(inserted[0]!.reason).toEqual(["time 형식 오류", "가짜 DB 오류"]);
     expect(inserted[0]!.type).toBe("update");
-    expect(inserted[0]!.raw).toBe(updateMissingRow);
+    expect(inserted[0]!.raw).toBe(updateBadTime);
     // 읽은 값은 비운다
     expect(inserted[0]!.uri).toBeUndefined();
     expect(inserted[0]!.did).toBeUndefined();
@@ -94,8 +98,8 @@ describe("4-4 errors 재기록", () => {
 
   test("두 번 모두 실패하면 예외 없이 null (콘솔에만 남김)", async () => {
     const { db, inserted } = fakeDb(2);
-    const event = await parse(updateMissingRow);
-    const outcome = await handleEvent(db, event, updateMissingRow, new Date());
+    const event = await parse(updateBadTime);
+    const outcome = await handleEvent(db, event, updateBadTime, new Date());
 
     expect(outcome).toEqual({ result: "failed", reason: "가짜 DB 오류", errorId: null });
     expect(inserted).toHaveLength(0);

@@ -38,6 +38,8 @@ import type { Db } from "../src/collector/handle-event";
 // - t13-delete-a2.json: (delete 예시) did -> test7xa, rkey -> "test7xapost2", seq -> 9000000700004
 // - t13-update-missing-row.json: (create 예시) did -> test7xa, rkey -> "test7xamissing", seq -> 9000000700005,
 //   operation -> "update", time -> "2026-12-07T07:05:00.123456Z", record.text -> "수정한 글"
+// - t13-update-bad-time.json: t13-update-missing-row.json에서 seq -> 9000000700006, time -> "not-a-time"
+//   (errors 범위 B안: 행 없음 update는 넘기고 errors에 남기지 않으므로, errors에 기록되는 time 형식 오류로 raw를 확인한다)
 // - t13-create-b1-bad-cbor.json: did -> test7xb, rkey -> "test7xbpost1", seq -> 9000000700011
 //   (테스트에서 record 바이트를 깨진 CBOR [0xff, 0x01, 0x02]로 바꾼다)
 // - t13-create-b2.json: did -> test7xb, rkey -> "test7xbpost2", seq -> 9000000700012
@@ -55,6 +57,7 @@ const S_A2 = 9000000700002;
 const S_UPD = 9000000700003;
 const S_DEL = 9000000700004;
 const S_MISSING = 9000000700005;
+const S_BAD_TIME = 9000000700006;
 const S_B1 = 9000000700011;
 const S_B2 = 9000000700012;
 const BAD_CBOR = new Uint8Array([0xff, 0x01, 0x02]);
@@ -258,14 +261,16 @@ describe("7단계 Replay (fromArchive, runArchive)", () => {
     expect(JSON.parse(a.raw).payload.account).toEqual(account.payload.account);
   });
 
-  test("T-13 (2) runArchive: create 2개·update·delete를 posts에 반영하고 마지막 seq를 돌려준다. 오류 이벤트의 errors.raw는 다시 만든 JSON", async () => {
+  test("T-13 (2) runArchive: create 2개·update·delete를 posts에 반영하고 마지막 seq를 돌려준다. 행 없음 update는 넘김(errors 기록 없음), time 형식 오류 이벤트의 errors.raw는 다시 만든 JSON", async () => {
     const missing = fixture("t13-update-missing-row.json");
+    const badTime = fixture("t13-update-bad-time.json");
     const events = [
       toArchiveEvent(fixture("t13-create-a1.json")),
       toArchiveEvent(fixture("t13-create-a2.json")),
       toArchiveEvent(fixture("t13-update-a1.json")),
       toArchiveEvent(fixture("t13-delete-a2.json")),
       toArchiveEvent(missing),
+      toArchiveEvent(badTime),
     ];
     const res = await inRollback(async (tx) => {
       const { drain, onEvent } = createHandlers(tx);
@@ -277,18 +282,26 @@ describe("7단계 Replay (fromArchive, runArchive)", () => {
         onEvent,
       });
       await drain();
-      return { lastSeq, rows: await readPostsByDid(tx, DID_A), errs: await readErrorsBySeq(tx, S_MISSING) };
+      return {
+        lastSeq,
+        rows: await readPostsByDid(tx, DID_A),
+        missingErrs: await readErrorsBySeq(tx, S_MISSING),
+        errs: await readErrorsBySeq(tx, S_BAD_TIME),
+      };
     });
 
-    expect(res.lastSeq).toBe(S_MISSING);
+    expect(res.lastSeq).toBe(S_BAD_TIME);
     expect(res.rows.map((r) => [r.uri, r.seq, r.type, r.status])).toEqual([
       [postUri(DID_A, "test7xapost1"), S_UPD, "update", "existing"],
       [postUri(DID_A, "test7xapost2"), S_DEL, "delete", "delete"],
     ]);
     expect(res.rows[0]!.record).toEqual(fixture("t13-update-a1.json").payload.record);
+    expect(res.rows).toHaveLength(2); // 행 없음 update와 time 형식 오류 update는 행을 만들지 않는다
+    expect(res.missingErrs).toHaveLength(0);
     expect(res.errs).toHaveLength(1);
-    expect(res.errs[0]!.reason).toEqual(["행 없음"]);
-    expect(JSON.parse(res.errs[0]!.raw)).toEqual(missing);
+    expect(res.errs[0]!.reason).toEqual(["time 형식 오류"]);
+    expect(res.errs[0]!.type).toBe("update");
+    expect(JSON.parse(res.errs[0]!.raw)).toEqual(badTime);
   });
 
   // 7단계(Claude가 정함·사용자 위임): 해석하지 못한 CBOR record는 null로 바꿔 원래 처리 경로로 보낸다.
