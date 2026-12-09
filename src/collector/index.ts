@@ -102,10 +102,54 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 /** 끝난 이유: 중지(abort), seq를 보내고 400 거절(Replay 필요), 그 밖의 4xx 거절(seq 없이 받은 400 포함). */
 export type CollectorStop = "aborted" | "cursor_too_old" | "rejected";
 
+/** 수집기 상태 (GET /status, 6단계 판단 2). */
+export interface CollectorStatus {
+  state: "running" | "stopped";
+  /** 멈춘 이유. 수집 중이면 null. 중지(abort)로 끝나면 state만 stopped. */
+  stop_reason: "cursor_too_old" | "rejected" | null;
+  /** 4xx 거절일 때만 그 상태 코드. */
+  status_code: number | null;
+  /** 이 프로세스가 마지막으로 처리한 이벤트의 seq. 없으면 null. */
+  last_seq: number | null;
+  /** 마지막으로 이벤트를 처리한 시각 (ISO). 없으면 null. */
+  last_event_at: string | null;
+}
+
+/** 수집기 상태를 기록한다. 수집기는 쓰고, API는 snapshot()으로 읽는다. */
+export class StatusTracker {
+  #status: CollectorStatus = { state: "running", stop_reason: null, status_code: null, last_seq: null, last_event_at: null };
+
+  processed(seq: number, at: Date = new Date()): void {
+    this.#status.last_seq = seq;
+    this.#status.last_event_at = at.toISOString();
+  }
+
+  running(): void {
+    this.#status.state = "running";
+    this.#status.stop_reason = null;
+    this.#status.status_code = null;
+  }
+
+  stopped(reason: CollectorStatus["stop_reason"], statusCode: number | null): void {
+    this.#status.state = "stopped";
+    this.#status.stop_reason = reason;
+    this.#status.status_code = statusCode;
+  }
+
+  snapshot(): CollectorStatus {
+    return { ...this.#status };
+  }
+}
+
+/** 이 프로세스의 수집기 상태 (startCollector가 쓰고 API가 읽는다). */
+export const collectorStatus = new StatusTracker();
+
 export interface CollectorOptions {
   db: Db;
   url: string;
   signal?: AbortSignal;
+  /** 상태 기록 (없으면 기록하지 않음). */
+  status?: StatusTracker;
   /** 테스트에서 가짜 transport를 넣을 때만. 연결할 때마다 새로 받는다 (연결 번호, 0부터). */
   transport?: (connection: number) => LiveTransport;
   /** 대기 시간 계산 (테스트에서 줄일 때만). */
@@ -120,11 +164,17 @@ export async function runCollector(options: CollectorOptions): Promise<Collector
   const { db, url, signal } = options;
   const backoff = options.backoff ?? backoffMs;
   const { drain, ...handlers } = createHandlers(db);
+  const status = options.status;
   let attempt = 0;
+  status?.running();
+  const stopWith = (stop: CollectorStop, statusCode: number | null = null): CollectorStop => {
+    status?.stopped(stop === "aborted" ? null : stop, statusCode);
+    return stop;
+  };
 
   try {
     for (let connection = 0; ; connection++) {
-      if (signal?.aborted) return "aborted";
+      if (signal?.aborted) return stopWith("aborted");
       let received = false;
       let startSeq: number | undefined;
       try {
@@ -145,27 +195,28 @@ export async function runCollector(options: CollectorOptions): Promise<Collector
           onEvent: async (event, raw, receivedAt) => {
             received = true;
             await handlers.onEvent(event, raw, receivedAt);
+            status?.processed(event.seq);
           },
           onInfo: (info) => console.log("[collector] info:", info.name, info.message ?? ""),
           onReconnect: (error, n) => console.warn(`[collector] SDK 재연결 (${n}):`, String(error)),
         });
-        if (signal?.aborted) return "aborted";
+        if (signal?.aborted) return stopWith("aborted");
         console.warn("[collector] 수집 루프가 끝남");
       } catch (error) {
-        if (signal?.aborted) return "aborted";
-        const status = rejectionStatus(error);
+        if (signal?.aborted) return stopWith("aborted");
+        const httpStatus = rejectionStatus(error);
         // 5단계 판단 4: 4xx 거절은 다시 연결해도 같은 결과라 멈춘다 (7단계 전까지).
-        if (status === 400 && startSeq !== undefined) {
+        if (httpStatus === 400 && startSeq !== undefined) {
           // 시작 seq가 서버 보존 범위(약 36시간)를 벗어남. 400 응답 본문은 SDK가 버려 CursorTooOld인지는 직접 볼 수 없다.
           // seq 없이 연결했는데 400이면 보존 범위 문제일 수 없으므로 아래 "rejected"로 간다 (설정 오류 가능성).
           console.error(`[collector] 연결 거절(HTTP 400): seq가 보존 범위를 벗어남, Replay 필요 (시작 seq: ${startSeq ?? "없음"}). 수집을 멈춘다.`);
-          return "cursor_too_old";
+          return stopWith("cursor_too_old", 400);
         }
-        if (status !== undefined && status >= 400 && status < 500) {
-          console.error(`[collector] 연결 거절(HTTP ${status}). 수집을 멈춘다.`, String(error));
-          return "rejected";
+        if (httpStatus !== undefined && httpStatus >= 400 && httpStatus < 500) {
+          console.error(`[collector] 연결 거절(HTTP ${httpStatus}). 수집을 멈춘다.`, String(error));
+          return stopWith("rejected", httpStatus);
         }
-        console.error(`[collector] 수집 루프 오류${status ? ` (HTTP ${status})` : ""}:`, error);
+        console.error(`[collector] 수집 루프 오류${httpStatus ? ` (HTTP ${httpStatus})` : ""}:`, error);
       }
 
       await drain();
@@ -188,7 +239,7 @@ export function startCollector(signal?: AbortSignal): Promise<void> {
   toSdkHost(url); // 주소가 잘못되면 시작 단계에서 실패시킨다
 
   console.log("[collector] 시작");
-  return runCollector({ db: defaultDb, url, signal })
+  return runCollector({ db: defaultDb, url, signal, status: collectorStatus })
     .then((stop) => {
       if (stop === "aborted") console.log("[collector] 중지됨");
       else if (stop === "cursor_too_old") console.error("[collector] 수집 중지 (Replay 필요, 7단계)");

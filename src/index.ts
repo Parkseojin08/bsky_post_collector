@@ -1,6 +1,6 @@
 import type { Server } from "node:http";
-import { checkDbConnection, closeDb } from "./db/client";
-import { startCollector } from "./collector/index";
+import { checkDbConnection, closeDb, db } from "./db/client";
+import { collectorStatus, startCollector } from "./collector/index";
 import { startApi } from "./api/index";
 
 // 수집기와 조회 API를 한 프로세스로 실행한다 (1단계 정한 내용).
@@ -18,7 +18,7 @@ async function main(): Promise<void> {
     throw new Error("PORT_BACKEND가 올바르지 않습니다 (.env 확인)");
   }
 
-  server = await startApi(port);
+  server = await startApi(port, { db, getStatus: () => collectorStatus.snapshot() });
   collectorDone = startCollector(collectorAbort.signal);
 }
 

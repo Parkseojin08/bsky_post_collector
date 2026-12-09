@@ -1,0 +1,472 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { TransactionRollbackError, like, sql } from "drizzle-orm";
+import { closeDb, db } from "../src/db/client";
+import { posts } from "../src/db/schema";
+import { createApp } from "../src/api/index";
+import { StatusTracker, type CollectorStatus } from "../src/collector/index";
+
+// 6단계 조회 API: T-02, T-03 (테스트 기획서) + 6단계 확인 항목
+// 완료 기준 T-02: "목록 조회 API 호출 -> 저장된 게시글 목록 반환"
+// 완료 기준 T-03: "uri로 단건 조회 API 호출 -> 해당 게시글 반환"
+// 그 밖의 기대값: docs/dev-steps/6단계 조회 API.md 3~5장, 벡엔드 API 설계서 2~4장·6장,
+// CLAUDE.md 6단계 판단 1 (cursor: {"c","u"} JSON을 base64url로, created_at 마이크로초 유지),
+// 6단계 판단 2 (/status: state, stop_reason, status_code, last_seq, last_event_at).
+//
+// 방법: 실제 DB 트랜잭션(REPEATABLE READ) 안에서 posts에 테스트 행을 직접 넣고,
+// createApp({ db: tx, getStatus }).listen(0)으로 서버를 띄워 fetch로 호출한 뒤 close, tx.rollback().
+// 실제 DB에 실제 데이터가 있으므로 목록 확인은 모두 did 필터로 테스트 행만 본다.
+// DELETE는 쓰지 않는다.
+//
+// 입력: t02-t03-create.json은 데이터 형식 분석서의 create 예시를 복사해 아래 필드만 바꿨다.
+// - payload.did "did:plc:abc123" -> "did:plc:test6x" (실제 데이터에 없는 테스트용 did)
+// - payload.rkey "3mqvnw25ous2z" -> "test6xpost1"
+// 테스트 행은 이 파일의 payload.record를 그대로 쓰고, 행마다 record.text만 바꾼다 (행 구분용).
+// 행의 did는 did:plc:test6x 계열(test6xa, test6xb ...)로 테스트마다 다르게 하고, uri는 at://did/app.bsky.feed.post/rkey.
+
+const MARK = "did:plc:test6x";
+const FIXTURE = JSON.parse(readFileSync(join(import.meta.dir, "fixtures", "t02-t03-create.json"), "utf-8")) as {
+  payload: { record: Record<string, unknown> };
+};
+const postUri = (did: string, rkey: string) => `at://${did}/app.bsky.feed.post/${rkey}`;
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function inRollback<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
+  let result: { value: T } | undefined;
+  try {
+    await db.transaction(async (tx) => {
+      result = { value: await fn(tx) };
+      tx.rollback();
+    }, { isolationLevel: "repeatable read" });
+  } catch (error) {
+    if (!(error instanceof TransactionRollbackError)) throw error;
+  }
+  if (!result) throw new Error("트랜잭션 결과 없음");
+  return result.value;
+}
+
+interface Api {
+  get: (path: string) => Promise<{ status: number; body: any }>;
+}
+
+/** 트랜잭션 안에서 서버를 띄우고 fn이 끝나면 닫는다. */
+async function withApi<T>(tx: Tx, fn: (api: Api) => Promise<T>, getStatus?: () => CollectorStatus): Promise<T> {
+  const app = createApp({
+    db: tx,
+    getStatus: getStatus ?? (() => new StatusTracker().snapshot()),
+  });
+  const server = await new Promise<ReturnType<typeof app.listen>>((resolve, reject) => {
+    const s = app.listen(0, (error?: Error) => (error ? reject(error) : resolve(s)));
+  });
+  const port = (server.address() as AddressInfo).port;
+  const api: Api = {
+    get: async (path) => {
+      const res = await fetch(`http://127.0.0.1:${port}${path}`);
+      return { status: res.status, body: await res.json() };
+    },
+  };
+  try {
+    return await fn(api);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+interface RowInput {
+  did: string;
+  rkey: string;
+  /** ISO 문자열. timestamptz로 DB에 그대로 넣는다 (마이크로초 유지). */
+  createdAt: string;
+  updatedAt?: string | null;
+  seq: number;
+  type?: "create" | "update" | "delete";
+  status?: "existing" | "delete" | "account_deleted";
+}
+
+function recordFor(text: string): Record<string, unknown> {
+  return { ...FIXTURE.payload.record, text };
+}
+
+async function insertRows(tx: Tx, rows: RowInput[]): Promise<void> {
+  for (const r of rows) {
+    await tx.insert(posts).values({
+      uri: postUri(r.did, r.rkey),
+      did: r.did,
+      record: recordFor(r.rkey),
+      createdAt: sql`${r.createdAt}::timestamptz` as unknown as Date,
+      updatedAt: r.updatedAt ? (sql`${r.updatedAt}::timestamptz` as unknown as Date) : null,
+      seq: r.seq,
+      type: r.type ?? "create",
+      status: r.status ?? "existing",
+    });
+  }
+}
+
+/** 바이트 순 비교 (COLLATE "C"와 같은 순서, ASCII uri 기준). */
+const byteCmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/** 기대 정렬: created_at 최신순, 같으면 uri 바이트 순. created_at은 마이크로초 문자열(같은 형식)로 비교. */
+function expectedOrder(rows: RowInput[]): string[] {
+  return [...rows]
+    .sort((a, b) => {
+      const ta = new Date(a.createdAt).getTime();
+      const tb = new Date(b.createdAt).getTime();
+      if (ta !== tb) return tb - ta;
+      return byteCmp(postUri(a.did, a.rkey), postUri(b.did, b.rkey));
+    })
+    .map((r) => postUri(r.did, r.rkey));
+}
+
+/** limit으로 끝까지 넘긴다. 페이지별 uri와 cursor를 돌려준다. */
+async function pageAll(api: Api, query: string, limit: number) {
+  const pages: { uris: string[]; cursor: string | null }[] = [];
+  let cursor: string | null = null;
+  for (let i = 0; i < 50; i++) {
+    const path = `/posts?${query}&limit=${limit}${cursor ? `&cursor=${cursor}` : ""}`;
+    const res = await api.get(path);
+    if (res.status !== 200) throw new Error(`페이지 응답 ${res.status}: ${JSON.stringify(res.body)}`);
+    pages.push({ uris: res.body.posts.map((p: { uri: string }) => p.uri), cursor: res.body.cursor });
+    cursor = res.body.cursor;
+    if (cursor === null) break;
+  }
+  return pages;
+}
+
+async function countTestPosts(): Promise<number> {
+  const rows = await db.select({ n: sql<string>`count(*)` }).from(posts).where(like(posts.did, `${MARK}%`));
+  return Number(rows[0]!.n);
+}
+
+let postsBefore = 0;
+
+beforeAll(async () => {
+  postsBefore = await countTestPosts();
+  if (postsBefore > 0) throw new Error(`테스트용 did의 posts 행이 이미 있음: ${postsBefore}개`);
+});
+
+afterAll(async () => {
+  await closeDb();
+});
+
+const ITEM_KEYS = ["created_at", "did", "record", "status", "type", "updated_at", "uri"];
+
+describe("6단계 조회 API", () => {
+  test("T-02 목록 조회 API 호출 -> 저장된 게시글 목록 반환 (did 필터, 정렬, 응답 항목)", async () => {
+    const did = "did:plc:test6xa";
+    // 같은 created_at 두 쌍: uri 바이트 순 확인용 ("B" < "a" < "b", 대문자가 먼저)
+    const rows: RowInput[] = [
+      { did, rkey: "a1", createdAt: "2026-12-07T07:00:00.000Z", seq: 101 },
+      { did, rkey: "b1", createdAt: "2026-12-07T08:00:00.000Z", seq: 102, updatedAt: "2026-12-07T09:00:00.500Z", type: "update" },
+      { did, rkey: "a2", createdAt: "2026-12-07T08:00:00.000Z", seq: 103 },
+      { did, rkey: "B2", createdAt: "2026-12-07T08:00:00.000Z", seq: 104 },
+      { did, rkey: "c1", createdAt: "2026-12-06T07:00:00.000Z", seq: 105, type: "delete", status: "delete" },
+    ];
+    const res = await inRollback(async (tx) => {
+      await insertRows(tx, rows);
+      // 다른 테스트 did 행: did 필터로 빠져야 함
+      await insertRows(tx, [{ did: "did:plc:test6xz", rkey: "z1", createdAt: "2026-12-07T10:00:00.000Z", seq: 106 }]);
+      return withApi(tx, (api) => api.get(`/posts?did=${encodeURIComponent(did)}`));
+    });
+
+    expect(res.status).toBe(200);
+    expect(Object.keys(res.body).sort()).toEqual(["cursor", "posts"]);
+    expect(res.body.cursor).toBeNull();
+    const list = res.body.posts as any[];
+    expect(list.map((p) => p.uri)).toEqual(expectedOrder(rows));
+    expect(list.map((p) => p.uri)).toEqual([
+      postUri(did, "B2"),
+      postUri(did, "a2"),
+      postUri(did, "b1"),
+      postUri(did, "a1"),
+      postUri(did, "c1"),
+    ]);
+    for (const p of list) {
+      expect(Object.keys(p).sort()).toEqual(ITEM_KEYS);
+      expect(p).not.toHaveProperty("seq");
+      expect(p.did).toBe(did);
+      expect(typeof p.created_at).toBe("string");
+      expect(new Date(p.created_at).toISOString()).toBe(p.created_at);
+    }
+    const b1 = list.find((p) => p.uri === postUri(did, "b1"));
+    expect(b1).toEqual({
+      uri: postUri(did, "b1"),
+      did,
+      record: recordFor("b1"),
+      created_at: "2026-12-07T08:00:00.000Z",
+      updated_at: "2026-12-07T09:00:00.500Z",
+      type: "update",
+      status: "existing",
+    });
+    const c1 = list.find((p) => p.uri === postUri(did, "c1"));
+    expect(c1.updated_at).toBeNull();
+    expect(c1.type).toBe("delete");
+    expect(c1.status).toBe("delete");
+  });
+
+  test("T-03 uri로 단건 조회 API 호출 -> 해당 게시글 반환, 없는 uri는 404", async () => {
+    const did = "did:plc:test6xb";
+    const rows: RowInput[] = [
+      { did, rkey: "one", createdAt: "2026-12-07T07:00:00.000Z", seq: 201 },
+      { did, rkey: "two", createdAt: "2026-12-07T07:00:01.000Z", seq: 202, updatedAt: "2026-12-07T07:30:00.000Z", type: "update" },
+    ];
+    const res = await inRollback(async (tx) => {
+      await insertRows(tx, rows);
+      return withApi(tx, async (api) => ({
+        one: await api.get(`/posts?uri=${encodeURIComponent(postUri(did, "one"))}`),
+        two: await api.get(`/posts?uri=${encodeURIComponent(postUri(did, "two"))}`),
+        missing: await api.get(`/posts?uri=${encodeURIComponent(postUri(did, "none"))}`),
+      }));
+    });
+
+    expect(res.one.status).toBe(200);
+    expect(res.one.body).toEqual({
+      uri: postUri(did, "one"),
+      did,
+      record: recordFor("one"),
+      created_at: "2026-12-07T07:00:00.000Z",
+      updated_at: null,
+      type: "create",
+      status: "existing",
+    });
+    expect(res.two.status).toBe(200);
+    expect(res.two.body.uri).toBe(postUri(did, "two"));
+    expect(res.two.body.updated_at).toBe("2026-12-07T07:30:00.000Z");
+    expect(res.two.body).not.toHaveProperty("seq");
+    expect(res.missing.status).toBe(404);
+  });
+
+  test("추가 페이지 넘김: 같은 created_at 5개 + 다른 시각 2개, limit=2로 끝까지 -> 빠짐·겹침 없음, 마지막 cursor null", async () => {
+    const did = "did:plc:test6xc";
+    const same = "2026-12-07T07:00:00.000Z";
+    const rows: RowInput[] = [
+      { did, rkey: "s3", createdAt: same, seq: 301 },
+      { did, rkey: "s1", createdAt: same, seq: 302 },
+      { did, rkey: "S5", createdAt: same, seq: 303 },
+      { did, rkey: "s2", createdAt: same, seq: 304 },
+      { did, rkey: "s4", createdAt: same, seq: 305 },
+      { did, rkey: "new", createdAt: "2026-12-07T08:00:00.000Z", seq: 306 },
+      { did, rkey: "old", createdAt: "2026-12-07T06:00:00.000Z", seq: 307 },
+    ];
+    const pages = await inRollback(async (tx) => {
+      await insertRows(tx, rows);
+      return withApi(tx, (api) => pageAll(api, `did=${encodeURIComponent(did)}`, 2));
+    });
+
+    expect(pages.map((p) => p.uris.length)).toEqual([2, 2, 2, 1]);
+    expect(pages.slice(0, -1).every((p) => typeof p.cursor === "string")).toBe(true);
+    expect(pages[pages.length - 1]!.cursor).toBeNull();
+    const all = pages.flatMap((p) => p.uris);
+    expect(new Set(all).size).toBe(all.length);
+    expect(all).toEqual(expectedOrder(rows));
+  });
+
+  test("추가 마이크로초 유지: 같은 밀리초 안 마이크로초만 다른 3행을 limit=1로 -> 순서대로, 겹침 없음, cursor c는 마이크로초 6자리", async () => {
+    const did = "did:plc:test6xd";
+    // uri 순서를 시각 순서와 반대로 둔다: 밀리초로 잘리면 uri 순(m1, m2, m3)이 되거나 겹친다.
+    const rows: RowInput[] = [
+      { did, rkey: "m1", createdAt: "2026-12-07T07:00:00.123001Z", seq: 401 },
+      { did, rkey: "m2", createdAt: "2026-12-07T07:00:00.123002Z", seq: 402 },
+      { did, rkey: "m3", createdAt: "2026-12-07T07:00:00.123003Z", seq: 403 },
+    ];
+    const pages = await inRollback(async (tx) => {
+      await insertRows(tx, rows);
+      return withApi(tx, (api) => pageAll(api, `did=${encodeURIComponent(did)}`, 1));
+    });
+
+    expect(pages.map((p) => p.uris)).toEqual([[postUri(did, "m3")], [postUri(did, "m2")], [postUri(did, "m1")]]);
+    expect(pages[2]!.cursor).toBeNull();
+    const decoded = pages.slice(0, 2).map((p) => JSON.parse(Buffer.from(p.cursor!, "base64url").toString("utf8")));
+    expect(decoded).toEqual([
+      { c: "2026-12-07T07:00:00.123003Z", u: postUri(did, "m3") },
+      { c: "2026-12-07T07:00:00.123002Z", u: postUri(did, "m2") },
+    ]);
+    for (const d of decoded) expect(d.c).toMatch(/\.\d{6}Z$/);
+  });
+
+  test("추가 400: limit·status·type·cursor 값이 잘못됨", async () => {
+    const b64 = (v: string) => Buffer.from(v, "utf8").toString("base64url");
+    const cur = (c: unknown, u: unknown) => b64(JSON.stringify({ c, u }));
+    const okUri = postUri("did:plc:test6xe", "x");
+    const cases: [string, string][] = [
+      ["limit=0", "limit=0"],
+      ["limit=101", "limit=101"],
+      ["limit=abc", "limit=abc"],
+      ["limit=1.5", "limit=1.5"],
+      ["limit 두 번", "limit=1&limit=2"],
+      ["status=foo", "status=foo"],
+      ["type=foo", "type=foo"],
+      ["cursor 잘못된 base64", `cursor=${encodeURIComponent("!!!***")}`],
+      ["cursor JSON 아님", `cursor=${b64("not json")}`],
+      ["cursor c 밀리초 3자리", `cursor=${cur("2026-12-07T07:00:00.123Z", okUri)}`],
+      ["cursor c 없는 날짜", `cursor=${cur("2026-02-30T00:00:00.000000Z", okUri)}`],
+      ["cursor u가 at://로 시작 안 함", `cursor=${cur("2026-12-07T07:00:00.123456Z", "https://example.com/x")}`],
+    ];
+    const results = await inRollback(async (tx) =>
+      withApi(tx, async (api) => {
+        const out: { name: string; status: number }[] = [];
+        for (const [name, q] of cases) {
+          const res = await api.get(`/posts?did=did:plc:test6xe&${q}`);
+          out.push({ name, status: res.status });
+        }
+        // 대조: 올바른 cursor·limit은 200
+        const ok = await api.get(`/posts?did=did:plc:test6xe&limit=100&cursor=${cur("2026-12-07T07:00:00.123456Z", okUri)}`);
+        out.push({ name: "대조(정상)", status: ok.status });
+        return out;
+      }),
+    );
+    expect(results).toEqual([...cases.map(([name]) => ({ name, status: 400 })), { name: "대조(정상)", status: 200 }]);
+  });
+
+  // reviewer #1·#8·#10: 빠졌던 입력과 없는 경로
+  test("추가 입력 보강: 같은 이름 여러 번·빈 값은 400, NUL이 든 did·uri는 빈 목록·404(500 아님), 없는 경로는 JSON 404", async () => {
+    const results = await inRollback(async (tx) =>
+      withApi(tx, async (api) => {
+        const get = async (path: string) => {
+          const res = await api.get(path);
+          return { path, status: res.status, body: res.body };
+        };
+        return [
+          await get("/posts?did=did:plc:test6xe&did=did:plc:test6xf"),
+          await get("/posts?uri=at://a&uri=at://b"),
+          await get("/posts?did=did:plc:test6xe&cursor="),
+          await get("/posts?did=did:plc:test6xe&status="),
+          await get("/posts?did=did:plc:test6xe&type="),
+          await get("/posts?did=did:plc:test6xe&limit="),
+          await get("/posts?did=did%3Aplc%3Atest6x%00"),
+          await get("/posts?uri=at%3A%2F%2Fdid%3Aplc%3Atest6x%00%2Fapp.bsky.feed.post%2Fx"),
+          await get("/foo"),
+        ];
+      }),
+    );
+    expect(results.map((r) => r.status)).toEqual([400, 400, 400, 400, 400, 400, 200, 404, 404]);
+    expect(results[6]!.body).toEqual({ posts: [], cursor: null });
+    expect(results[7]!.body).toEqual({ error: "게시글 없음" });
+    expect(results[8]!.body).toEqual({ error: "없는 경로" });
+  });
+
+  test("추가 필터: status, type 필터가 동작", async () => {
+    const did = "did:plc:test6xf";
+    const rows: RowInput[] = [
+      { did, rkey: "e1", createdAt: "2026-12-07T07:00:01.000Z", seq: 601, type: "create", status: "existing" },
+      { did, rkey: "e2", createdAt: "2026-12-07T07:00:02.000Z", seq: 602, type: "update", status: "existing", updatedAt: "2026-12-07T08:00:00.000Z" },
+      { did, rkey: "d1", createdAt: "2026-12-07T07:00:03.000Z", seq: 603, type: "delete", status: "delete" },
+      { did, rkey: "a1", createdAt: "2026-12-07T07:00:04.000Z", seq: 604, type: "create", status: "account_deleted" },
+      { did, rkey: "a2", createdAt: "2026-12-07T07:00:05.000Z", seq: 604, type: "update", status: "account_deleted", updatedAt: "2026-12-07T08:00:00.000Z" },
+    ];
+    const q = `did=${encodeURIComponent(did)}`;
+    const res = await inRollback(async (tx) => {
+      await insertRows(tx, rows);
+      return withApi(tx, async (api) => {
+        const uris = async (extra: string) => {
+          const r = await api.get(`/posts?${q}&${extra}`);
+          return { status: r.status, uris: (r.body.posts as { uri: string }[]).map((p) => p.uri) };
+        };
+        return {
+          existing: await uris("status=existing"),
+          deleted: await uris("status=delete"),
+          accountDeleted: await uris("status=account_deleted"),
+          create: await uris("type=create"),
+          update: await uris("type=update"),
+          del: await uris("type=delete"),
+          both: await uris("status=account_deleted&type=update"),
+        };
+      });
+    });
+    const u = (rkey: string) => postUri(did, rkey);
+    expect(res.existing).toEqual({ status: 200, uris: [u("e2"), u("e1")] });
+    expect(res.deleted).toEqual({ status: 200, uris: [u("d1")] });
+    expect(res.accountDeleted).toEqual({ status: 200, uris: [u("a2"), u("a1")] });
+    expect(res.create).toEqual({ status: 200, uris: [u("a1"), u("e1")] });
+    expect(res.update).toEqual({ status: 200, uris: [u("a2"), u("e2")] });
+    expect(res.del).toEqual({ status: 200, uris: [u("d1")] });
+    expect(res.both).toEqual({ status: 200, uris: [u("a2")] });
+  });
+
+  test("추가 C-3: 같은 seq를 가진 행 여러 개(계정 삭제 후)가 목록 정렬·페이지에 영향 없음", async () => {
+    const did = "did:plc:test6xg";
+    const S = 700; // 계정 삭제 이벤트 seq로 모두 같아진 상황
+    // seq 순서와 created_at 순서를 서로 다르게: 정렬이 seq를 쓰면 순서가 달라진다.
+    const rows: RowInput[] = [
+      { did, rkey: "g1", createdAt: "2026-12-07T07:00:03.000Z", seq: S, status: "account_deleted" },
+      { did, rkey: "g2", createdAt: "2026-12-07T07:00:01.000Z", seq: S, status: "account_deleted" },
+      { did, rkey: "g3", createdAt: "2026-12-07T07:00:02.000Z", seq: S, status: "account_deleted" },
+      { did, rkey: "g4", createdAt: "2026-12-07T07:00:02.000Z", seq: S, status: "account_deleted", type: "update", updatedAt: "2026-12-07T07:10:00.000Z" },
+      { did, rkey: "g5", createdAt: "2026-12-07T07:00:04.000Z", seq: 1, status: "existing" },
+      { did, rkey: "g6", createdAt: "2026-12-07T07:00:00.000Z", seq: 9999, status: "delete", type: "delete" },
+    ];
+    const res = await inRollback(async (tx) => {
+      await insertRows(tx, rows);
+      return withApi(tx, async (api) => ({
+        full: await api.get(`/posts?did=${encodeURIComponent(did)}`),
+        pages: await pageAll(api, `did=${encodeURIComponent(did)}`, 1),
+      }));
+    });
+    const expected = expectedOrder(rows);
+    expect(expected).toEqual(["g5", "g1", "g3", "g4", "g2", "g6"].map((r) => postUri(did, r)));
+    expect(res.full.status).toBe(200);
+    expect(res.full.body.posts.map((p: { uri: string }) => p.uri)).toEqual(expected);
+    expect(res.pages.map((p) => p.uris.length)).toEqual([1, 1, 1, 1, 1, 1]);
+    expect(res.pages.flatMap((p) => p.uris)).toEqual(expected);
+    expect(res.pages[res.pages.length - 1]!.cursor).toBeNull();
+  });
+
+  test("추가 GET /status: StatusTracker 상태에 따라 응답", async () => {
+    const tracker = new StatusTracker();
+    const at1 = new Date("2026-12-09T01:02:03.456Z");
+    const at2 = new Date("2026-12-09T02:00:00.000Z");
+    const res = await inRollback(async (tx) =>
+      withApi(
+        tx,
+        async (api) => {
+          const initial = await api.get("/status");
+          tracker.running();
+          tracker.processed(28000000001, at1);
+          const running = await api.get("/status");
+          tracker.stopped("cursor_too_old", 400);
+          const tooOld = await api.get("/status");
+          tracker.running();
+          const again = await api.get("/status");
+          tracker.processed(28000000002, at2);
+          tracker.stopped("rejected", 426);
+          const rejected = await api.get("/status");
+          return { initial, running, tooOld, again, rejected };
+        },
+        () => tracker.snapshot(),
+      ),
+    );
+
+    expect(res.initial).toEqual({
+      status: 200,
+      body: { state: "running", stop_reason: null, status_code: null, last_seq: null, last_event_at: null },
+    });
+    expect(res.running).toEqual({
+      status: 200,
+      body: { state: "running", stop_reason: null, status_code: null, last_seq: 28000000001, last_event_at: "2026-12-09T01:02:03.456Z" },
+    });
+    expect(res.tooOld).toEqual({
+      status: 200,
+      body: { state: "stopped", stop_reason: "cursor_too_old", status_code: 400, last_seq: 28000000001, last_event_at: "2026-12-09T01:02:03.456Z" },
+    });
+    expect(res.again.body).toEqual({
+      state: "running",
+      stop_reason: null,
+      status_code: null,
+      last_seq: 28000000001,
+      last_event_at: "2026-12-09T01:02:03.456Z",
+    });
+    expect(res.rejected).toEqual({
+      status: 200,
+      body: { state: "stopped", stop_reason: "rejected", status_code: 426, last_seq: 28000000002, last_event_at: "2026-12-09T02:00:00.000Z" },
+    });
+  });
+});
+
+describe("롤백 확인", () => {
+  test("테스트 후 테스트 did(did:plc:test6x 계열)의 posts 행 수가 테스트 전과 같다 (0)", async () => {
+    expect(await countTestPosts()).toBe(postsBefore);
+    expect(postsBefore).toBe(0);
+  });
+});

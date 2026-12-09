@@ -1,9 +1,37 @@
-import express from "express";
+import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import type { Server } from "node:http";
+import type { CollectorStatus } from "../collector/index";
+import { postsRouter, type Db } from "./posts";
 
-// 조회 API 진입점. GET /posts(6단계)는 이후 단계에서 붙인다.
-export function startApi(port: number): Promise<Server> {
+// 조회 API 진입점 (6단계). GET /posts, GET /status.
+
+export interface ApiDeps {
+  db: Db;
+  /** 수집기 상태 (GET /status, 6단계 판단 2). */
+  getStatus: () => CollectorStatus;
+}
+
+/** Express 앱. 테스트에서 서버를 띄우지 않고 쓰기 위해 따로 뺐다. */
+export function createApp(deps: ApiDeps): Express {
   const app = express();
+  app.use(postsRouter(deps.db));
+  app.get("/status", (_req, res) => {
+    res.json(deps.getStatus());
+  });
+  // 없는 경로도 JSON으로 답한다 (Express 기본은 HTML).
+  app.use((_req, res) => {
+    res.status(404).json({ error: "없는 경로" });
+  });
+  // 처리하지 못한 오류 (DB 오류 등). 내부 메시지는 응답에 넣지 않고 로그에만 남긴다.
+  app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    console.error("[api] 처리 실패:", error);
+    res.status(500).json({ error: "서버 오류" });
+  });
+  return app;
+}
+
+export function startApi(port: number, deps: ApiDeps): Promise<Server> {
+  const app = createApp(deps);
 
   return new Promise((resolve, reject) => {
     const server = app.listen(port, (error?: Error) => {
