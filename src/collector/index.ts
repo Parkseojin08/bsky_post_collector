@@ -4,12 +4,14 @@ import { db as defaultDb } from "../db/client";
 import { posts } from "../db/schema";
 import { handleEvent, handleMalformed, handleServerError, type Db } from "./handle-event";
 import { runJetstream, toSdkHost, type JetstreamHandlers } from "./jetstream";
+import { runArchive, type ArchiveOptions } from "./replay";
 
 // 수집기 진입점: 시작, 재시작, 재연결 (5단계).
 // - 시작 지점은 posts의 가장 큰 seq. posts가 비어 있으면 seq 없이 (현재 시점부터).
 // - 같은 프로세스 안의 재연결(네트워크 끊김, 서버 1000 종료, 5xx)은 SDK가 마지막으로 넘긴 seq부터 스스로 한다 (5단계 판단 1).
 // - live()가 끝나거나 예외를 던지면 수집이 멈춘 것으로 보고, 기다린 뒤 posts의 가장 큰 seq를 다시 읽어 다시 연결한다 (판단 3).
-// - 연결이 4xx로 거절되면 다시 연결하지 않고 멈춘다. seq를 보내고 400이면 Replay 필요로 남긴다 (판단 4, 7단계 전까지).
+// - 연결이 4xx로 거절되면 다시 연결하지 않고 멈춘다 (판단 4). 단, seq를 보내고 400이면(보존 범위 밖)
+//   API 키가 있을 때 그 seq 다음부터 아카이브에서 받은 뒤 실시간으로 넘어간다 (7단계 판단 1). 키가 없으면 멈춘다.
 //   예외: 408·425·429는 ws-client가 "기다리면 풀리는 거절"로 보고 SDK 안에서 스스로 계속 다시 연결해 여기까지 오지 않는다 (판단 4 예외).
 
 const BACKOFF_BASE_MS = 1_000;
@@ -81,6 +83,23 @@ export function rejectionStatus(error: unknown): number | undefined {
   return undefined;
 }
 
+/** 아카이브(Replay)가 같은 지점에서 이만큼 연속으로 실패하면 멈춘다 (7단계, Claude가 정함·사용자 위임). */
+const ARCHIVE_MAX_FAILURES = 5;
+
+/**
+ * 아카이브 요청이 4xx로 거절된 상태 코드 (예: 키 오류 401, XrpcAuthenticationError.status). 없으면 undefined.
+ * 408·425·429는 기다리면 풀리는 거절이라 제외한다 (5단계 판단 4 예외와 같은 기준).
+ */
+export function archiveRejectStatus(error: unknown): number | undefined {
+  let current: unknown = error;
+  for (let depth = 0; current instanceof Error && depth < 5; depth++) {
+    const status = (current as { status?: unknown }).status;
+    if (typeof status === "number" && status >= 400 && status < 500 && ![408, 425, 429].includes(status)) return status;
+    current = current.cause;
+  }
+  return undefined;
+}
+
 /** n번째(0부터) 재연결 대기 시간: 1초, 2초, 4초 ... 최대 60초 (5단계 판단 3). */
 export function backoffMs(attempt: number): number {
   return Math.min(BACKOFF_BASE_MS * 2 ** attempt, BACKOFF_MAX_MS);
@@ -100,13 +119,15 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 /** 끝난 이유: 중지(abort), seq를 보내고 400 거절(Replay 필요), 그 밖의 4xx 거절(seq 없이 받은 400 포함). */
-export type CollectorStop = "aborted" | "cursor_too_old" | "rejected";
+export type CollectorStop = "aborted" | "cursor_too_old" | "rejected" | "error";
 
-/** 수집기 상태 (GET /status, 6단계 판단 2). */
+/** 수집기 상태 (GET /status, 6단계 판단 2, 7단계 판단 4). */
 export interface CollectorStatus {
   state: "running" | "stopped";
-  /** 멈춘 이유. 수집 중이면 null. 중지(abort)로 끝나면 state만 stopped. */
-  stop_reason: "cursor_too_old" | "rejected" | null;
+  /** 수집 중일 때의 단계: 아카이브에서 받는 중 / 실시간 / 다시 연결을 기다리는 중. 멈추면 null. */
+  phase: "replay" | "live" | "reconnecting" | null;
+  /** 멈춘 이유. 수집 중이면 null. 중지(abort)로 끝나면 state만 stopped. error는 예상하지 못한 종료. */
+  stop_reason: "cursor_too_old" | "rejected" | "error" | null;
   /** 4xx 거절일 때만 그 상태 코드. */
   status_code: number | null;
   /** 이 프로세스가 마지막으로 처리한 이벤트의 seq. 없으면 null. */
@@ -117,7 +138,18 @@ export interface CollectorStatus {
 
 /** 수집기 상태를 기록한다. 수집기는 쓰고, API는 snapshot()으로 읽는다. */
 export class StatusTracker {
-  #status: CollectorStatus = { state: "running", stop_reason: null, status_code: null, last_seq: null, last_event_at: null };
+  #status: CollectorStatus = {
+    state: "running",
+    phase: null,
+    stop_reason: null,
+    status_code: null,
+    last_seq: null,
+    last_event_at: null,
+  };
+
+  phase(phase: CollectorStatus["phase"]): void {
+    this.#status.phase = phase;
+  }
 
   processed(seq: number, at: Date = new Date()): void {
     this.#status.last_seq = seq;
@@ -132,6 +164,7 @@ export class StatusTracker {
 
   stopped(reason: CollectorStatus["stop_reason"], statusCode: number | null): void {
     this.#status.state = "stopped";
+    this.#status.phase = null;
     this.#status.stop_reason = reason;
     this.#status.status_code = statusCode;
   }
@@ -151,9 +184,15 @@ export interface CollectorOptions {
   /** 상태 기록 (없으면 기록하지 않음). */
   status?: StatusTracker;
   /** 테스트에서 가짜 transport를 넣을 때만. 연결할 때마다 새로 받는다 (연결 번호, 0부터). */
-  transport?: (connection: number) => LiveTransport;
+  transport?: (connection: number) => LiveTransport; // connection: 실시간 연결 번호 (0부터, 아카이브 받기는 세지 않음)
   /** 대기 시간 계산 (테스트에서 줄일 때만). */
   backoff?: (attempt: number) => number;
+  /** Replay용 API 키. 있으면 400(보존 범위 밖)일 때 멈추지 않고 아카이브에서 받은 뒤 실시간으로 넘어간다 (7단계 판단 1). */
+  apiKey?: string;
+  /** 복구(recover): 실시간 연결 전에 이 seq 다음부터 아카이브에서 먼저 받는다 (7단계 판단 1). */
+  replayAfterSeq?: number;
+  /** 테스트에서 아카이브 받기를 바꿀 때만. 기본은 runArchive. */
+  archive?: (options: ArchiveOptions) => Promise<number>;
 }
 
 /**
@@ -166,6 +205,15 @@ export async function runCollector(options: CollectorOptions): Promise<Collector
   const { drain, ...handlers } = createHandlers(db);
   const status = options.status;
   let attempt = 0;
+  // 아카이브에서 받을 시작점 (있으면 실시간 연결 전에 먼저 받는다)
+  let replayFrom: number | undefined = options.replayAfterSeq;
+  // 아카이브를 다 받은 뒤 실시간 연결에 쓸 시작 seq (한 번만 쓰고, 그 뒤로는 posts 최대 seq)
+  let liveCursor: number | undefined;
+  // 직전 아카이브가 앞으로 나아갔는지 (아카이브 직후 400이 또 오면 다시 받을지 멈출지 판단)
+  let archiveProgressed = false;
+  // 같은 지점에서 아카이브가 연속으로 실패한 횟수
+  let archiveFailures = 0;
+  const archive = options.archive ?? runArchive;
   status?.running();
   const stopWith = (stop: CollectorStop, statusCode: number | null = null): CollectorStop => {
     status?.stopped(stop === "aborted" ? null : stop, statusCode);
@@ -173,19 +221,80 @@ export async function runCollector(options: CollectorOptions): Promise<Collector
   };
 
   try {
-    for (let connection = 0; ; connection++) {
+    let liveConnection = 0;
+    for (;;) {
       if (signal?.aborted) return stopWith("aborted");
       let received = false;
+
+      // 7단계: 아카이브에서 받기 (복구, 또는 400으로 보존 범위를 벗어났을 때)
+      if (replayFrom !== undefined) {
+        status?.phase("replay");
+        console.log(`[replay] seq ${replayFrom} 다음부터 아카이브에서 받는다`);
+        try {
+          const lastSeq = await archive({
+            url,
+            apiKey: options.apiKey ?? "",
+            afterSeq: replayFrom,
+            signal,
+            onEvent: async (event, raw, receivedAt) => {
+              received = true;
+              await handlers.onEvent(event, raw, receivedAt);
+              status?.processed(event.seq);
+            },
+            onProgress: (count, seq) => console.log(`[replay] ${count}건 처리 (seq ${seq})`),
+          });
+          await drain();
+          if (signal?.aborted) return stopWith("aborted");
+          archiveProgressed = lastSeq > replayFrom;
+          archiveFailures = 0;
+          console.log(`[replay] 아카이브 끝까지 받음 (마지막 seq ${lastSeq}). 실시간 연결로 넘어간다`);
+          liveCursor = lastSeq;
+          replayFrom = undefined;
+          attempt = 0;
+          continue;
+        } catch (error) {
+          if (signal?.aborted) return stopWith("aborted");
+          await drain();
+          // 아카이브가 4xx로 거절(키 오류 등)하면 다시 해도 같으므로 멈춘다 (7단계, Claude가 정함·사용자 위임).
+          const rejected = archiveRejectStatus(error);
+          if (rejected !== undefined) {
+            console.error(`[replay] 아카이브 요청 거절(HTTP ${rejected}). 수집을 멈춘다.`, String(error));
+            return stopWith("rejected", rejected);
+          }
+          console.error("[replay] 아카이브 받기 실패:", error);
+          // 다시 시도할 때는 그 사이 저장된 posts 최대 seq부터 (비어 있으면 처음 시작점 그대로)
+          const before: number = replayFrom ?? 0;
+          const next: number = (await loadStartSeq(db).catch(() => undefined)) ?? before;
+          replayFrom = next;
+          // 앞으로 나아가지 못한 채 같은 곳에서 계속 실패하면(깨진 블록 등) 멈춘다.
+          archiveFailures = next > before ? 1 : archiveFailures + 1;
+          if (archiveFailures >= ARCHIVE_MAX_FAILURES) {
+            console.error(`[replay] 같은 지점(seq ${next})에서 ${archiveFailures}번 연속 실패. 수집을 멈춘다.`);
+            return stopWith("error");
+          }
+          if (next > before) attempt = 0;
+          const wait = backoff(attempt++);
+          console.warn(`[replay] ${wait / 1000}초 뒤 다시 시도`);
+          status?.phase("reconnecting");
+          await sleep(wait, signal);
+          continue;
+        }
+      }
+
       let startSeq: number | undefined;
+      const afterArchive = liveCursor !== undefined;
       try {
+        status?.phase("live");
         await runJetstream({
           url,
           signal,
-          transport: options.transport?.(connection),
+          transport: options.transport?.(liveConnection++),
           // 시작 지점: 연결할 때마다 posts의 가장 큰 seq를 다시 읽는다. SDK는 live()에서 save를 부르지 않는다.
           cursor: {
             load: async () => {
-              startSeq = await loadStartSeq(db);
+              // 아카이브를 막 다 받았으면 그 마지막 seq부터, 아니면 posts 최대 seq부터
+              startSeq = liveCursor ?? (await loadStartSeq(db));
+              liveCursor = undefined;
               console.log(`[collector] 연결 (시작 seq: ${startSeq ?? "없음, 현재 시점부터"})`);
               return startSeq;
             },
@@ -209,7 +318,20 @@ export async function runCollector(options: CollectorOptions): Promise<Collector
         if (httpStatus === 400 && startSeq !== undefined) {
           // 시작 seq가 서버 보존 범위(약 36시간)를 벗어남. 400 응답 본문은 SDK가 버려 CursorTooOld인지는 직접 볼 수 없다.
           // seq 없이 연결했는데 400이면 보존 범위 문제일 수 없으므로 아래 "rejected"로 간다 (설정 오류 가능성).
-          console.error(`[collector] 연결 거절(HTTP 400): seq가 보존 범위를 벗어남, Replay 필요 (시작 seq: ${startSeq ?? "없음"}). 수집을 멈춘다.`);
+          // 아카이브를 받는 동안 36시간이 지나 실시간이 또 거절할 수 있다(큰 Replay). 그 아카이브가 앞으로 나아갔으면
+          // 그 지점부터 다시 받고, 나아가지 못했을 때만 멈춘다 (반복 방지, 7단계 Claude가 정함·사용자 위임).
+          if (options.apiKey && (!afterArchive || archiveProgressed)) {
+            // 7단계 판단 1: API 키가 있으면 멈추지 않고 그 seq 다음부터 아카이브에서 받은 뒤 실시간으로 넘어간다.
+            console.warn(`[collector] 연결 거절(HTTP 400): seq가 보존 범위를 벗어남 (시작 seq: ${startSeq}). 아카이브에서 받는다`);
+            replayFrom = startSeq;
+            continue;
+          }
+          // API 키가 없거나, 아카이브가 나아가지 못했는데도 거절되면(반복 방지) 멈춘다.
+          console.error(
+            `[collector] 연결 거절(HTTP 400): seq가 보존 범위를 벗어남, Replay 필요 (시작 seq: ${startSeq}${
+              options.apiKey ? ", 아카이브를 받은 뒤에도 거절됨" : ", API 키 없음"
+            }). 수집을 멈춘다.`,
+          );
           return stopWith("cursor_too_old", 400);
         }
         if (httpStatus !== undefined && httpStatus >= 400 && httpStatus < 500) {
@@ -223,6 +345,7 @@ export async function runCollector(options: CollectorOptions): Promise<Collector
       if (received) attempt = 0;
       const wait = backoff(attempt++);
       console.warn(`[collector] ${wait / 1000}초 뒤 다시 연결`);
+      status?.phase("reconnecting");
       await sleep(wait, signal);
     }
   } finally {
@@ -230,23 +353,32 @@ export async function runCollector(options: CollectorOptions): Promise<Collector
   }
 }
 
-/** 반환값: 수집 루프가 끝날 때 resolve되는 Promise (종료 시 기다리는 용도). */
-export function startCollector(signal?: AbortSignal): Promise<void> {
+/**
+ * 반환값: 수집 루프가 끝날 때 resolve되는 Promise (종료 시 기다리는 용도).
+ * replayAfterSeq: 복구(bun run recover --after-seq N)일 때만. 그 seq 다음부터 아카이브에서 먼저 받는다.
+ */
+export function startCollector(signal?: AbortSignal, replayAfterSeq?: number): Promise<void> {
   const url = process.env.JETSTREAM_URL;
   if (!url) {
     throw new Error("JETSTREAM_URL이 설정되지 않았습니다 (.env 확인)");
   }
   toSdkHost(url); // 주소가 잘못되면 시작 단계에서 실패시킨다
 
-  console.log("[collector] 시작");
-  return runCollector({ db: defaultDb, url, signal, status: collectorStatus })
+  const apiKey = process.env.JETSTREAM_API_KEY || undefined;
+  if (replayAfterSeq !== undefined && !apiKey) {
+    throw new Error("복구에는 JETSTREAM_API_KEY가 필요합니다 (.env 확인)");
+  }
+  console.log(`[collector] 시작${apiKey ? "" : " (API 키 없음: 보존 범위를 벗어나면 Replay 없이 멈춘다)"}`);
+  return runCollector({ db: defaultDb, url, signal, status: collectorStatus, apiKey, replayAfterSeq })
     .then((stop) => {
       if (stop === "aborted") console.log("[collector] 중지됨");
-      else if (stop === "cursor_too_old") console.error("[collector] 수집 중지 (Replay 필요, 7단계)");
-      else console.error("[collector] 수집 중지 (연결 거절)");
+      else if (stop === "cursor_too_old") console.error("[collector] 수집 중지 (Replay 필요)");
+      else if (stop === "rejected") console.error("[collector] 수집 중지 (연결 거절)");
+      else console.error("[collector] 수집 중지 (아카이브 반복 실패)");
     })
     .catch((error) => {
-      // runCollector는 위 두 경우 말고는 끝나지 않는다. 혹시 던지면 남긴다.
+      // runCollector는 위 경우들 말고는 끝나지 않는다. 혹시 던지면 남기고 상태를 error로 (7단계 판단 4).
       console.error("[collector] 수집 루프 종료(예상하지 못한 오류):", error);
+      collectorStatus.stopped("error", null);
     });
 }

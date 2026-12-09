@@ -1,0 +1,13 @@
+{
+  "$type": "message",
+  "payload": {
+    "$type": "network.bsky.jetstream.subscribeEvents#commit",
+    "did": "did:plc:test7xa",
+    "seq": 9000000700004,
+    "time": "2026-12-07T07:10:00.123456Z",
+    "operation": "delete",
+    "collection": "app.bsky.feed.post",
+    "rkey": "test7xapost2",
+    "rev": "3mqvnx9abcd2z"
+  }
+}

@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "start": "bun run src/index.ts",
-    "test": "bun test --isolate"
+    "test": "bun test --isolate",
+    "recover": "bun run src/index.ts recover"
   },
   "dependencies": {
     "@atproto/lex": "^0.8.2",

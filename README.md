@@ -70,7 +70,22 @@ bunx drizzle-kit push --explain
 bun run start
 ```
 
-### 5. 타입 검사
+- 시작 지점은 posts의 가장 큰 seq입니다. posts가 비어 있으면 현재 시점부터 받습니다.
+- 꺼져 있던 시간이 길어 실시간 연결이 거절되면(약 36시간, HTTP 400), `JETSTREAM_API_KEY`가 있을 때 아카이브(Replay)에서 받은 뒤 실시간으로 돌아옵니다. 키가 없으면 멈춥니다.
+- 수집기 상태는 `GET /status`로 확인합니다.
+
+### 5. 복구 (DB를 잃었을 때)
+
+posts가 비어 있을 때만 시작합니다. `--after-seq`는 필수이며, 그 seq 다음부터 아카이브에서 받은 뒤 실시간으로 넘어가 평소처럼 수집합니다. `JETSTREAM_API_KEY`가 필요합니다.
+
+```sh
+bun run recover --after-seq <seq>
+```
+
+- 아카이브 처음부터 받으려면 `--after-seq 0`을 줍니다. 아카이브는 2026-10-02부터 있어 양이 매우 많습니다.
+- 복구 도중 멈췄으면 `recover`가 아니라 `bun run start`로 다시 시작합니다 (posts가 비어 있지 않아 recover는 거부되고, start는 이어서 받습니다).
+
+### 6. 타입 검사
 
 ```sh
 bunx tsc -p .
@@ -85,10 +100,16 @@ src/
 │  ├─ client.ts          # DB 연결
 │  └─ schema.ts          # posts, errors, enum, 인덱스
 ├─ collector/
-│  ├─ index.ts           # 수집기 시작
-│  └─ jetstream.ts       # Jetstream v2 실시간 연결
+│  ├─ index.ts           # 수집기: 시작 지점, 재연결, Replay 전환, 상태(/status)
+│  ├─ jetstream.ts       # Jetstream v2 실시간 연결 (프레임 원문 확보)
+│  ├─ handle-event.ts    # 판단 순서
+│  ├─ validate.ts        # 형식 검사와 오류 기록
+│  ├─ commit.ts          # commit 처리
+│  ├─ account.ts         # account 처리
+│  └─ replay.ts          # 아카이브(Replay)에서 받기
 └─ api/
-   └─ index.ts           # 조회 API 서버
+   ├─ index.ts           # 조회 API 서버, GET /status
+   └─ posts.ts           # GET /posts
 ```
 
 ## 진행 상황
@@ -101,7 +122,7 @@ src/
 | 4-1 ~ 4-4 | 형식 검사와 오류 기록, commit 처리, account 처리, 실시간 연결에 붙이기 | 완료 |
 | 5 | 재시작 | 완료 |
 | 6 | 조회 API | 완료 |
-| 7 | Replay와 복구 | 예정 |
+| 7 | Replay와 복구 | 완료 |
 
 ## 참고
 

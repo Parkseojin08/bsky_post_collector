@@ -423,16 +423,22 @@ describe("6단계 조회 API", () => {
         async (api) => {
           const initial = await api.get("/status");
           tracker.running();
+          tracker.phase("live");
           tracker.processed(28000000001, at1);
           const running = await api.get("/status");
           tracker.stopped("cursor_too_old", 400);
           const tooOld = await api.get("/status");
           tracker.running();
+          tracker.phase("replay");
           const again = await api.get("/status");
+          tracker.phase("reconnecting");
+          const reconnecting = await api.get("/status");
           tracker.processed(28000000002, at2);
           tracker.stopped("rejected", 426);
           const rejected = await api.get("/status");
-          return { initial, running, tooOld, again, rejected };
+          tracker.stopped("error", null);
+          const errored = await api.get("/status");
+          return { initial, running, tooOld, again, reconnecting, rejected, errored };
         },
         () => tracker.snapshot(),
       ),
@@ -440,18 +446,19 @@ describe("6단계 조회 API", () => {
 
     expect(res.initial).toEqual({
       status: 200,
-      body: { state: "running", stop_reason: null, status_code: null, last_seq: null, last_event_at: null },
+      body: { state: "running", phase: null, stop_reason: null, status_code: null, last_seq: null, last_event_at: null },
     });
     expect(res.running).toEqual({
       status: 200,
-      body: { state: "running", stop_reason: null, status_code: null, last_seq: 28000000001, last_event_at: "2026-12-09T01:02:03.456Z" },
+      body: { state: "running", phase: "live", stop_reason: null, status_code: null, last_seq: 28000000001, last_event_at: "2026-12-09T01:02:03.456Z" },
     });
     expect(res.tooOld).toEqual({
       status: 200,
-      body: { state: "stopped", stop_reason: "cursor_too_old", status_code: 400, last_seq: 28000000001, last_event_at: "2026-12-09T01:02:03.456Z" },
+      body: { state: "stopped", phase: null, stop_reason: "cursor_too_old", status_code: 400, last_seq: 28000000001, last_event_at: "2026-12-09T01:02:03.456Z" },
     });
     expect(res.again.body).toEqual({
       state: "running",
+      phase: "replay",
       stop_reason: null,
       status_code: null,
       last_seq: 28000000001,
@@ -459,7 +466,17 @@ describe("6단계 조회 API", () => {
     });
     expect(res.rejected).toEqual({
       status: 200,
-      body: { state: "stopped", stop_reason: "rejected", status_code: 426, last_seq: 28000000002, last_event_at: "2026-12-09T02:00:00.000Z" },
+      body: { state: "stopped", phase: null, stop_reason: "rejected", status_code: 426, last_seq: 28000000002, last_event_at: "2026-12-09T02:00:00.000Z" },
+    });
+    // 7단계 판단 4: 재연결 대기 phase, 예상하지 못한 종료 stop_reason error
+    expect(res.reconnecting.body.phase).toBe("reconnecting");
+    expect(res.errored.body).toEqual({
+      state: "stopped",
+      phase: null,
+      stop_reason: "error",
+      status_code: null,
+      last_seq: 28000000002,
+      last_event_at: "2026-12-09T02:00:00.000Z",
     });
   });
 });

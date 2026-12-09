@@ -23,7 +23,18 @@ export function createApp(deps: ApiDeps): Express {
     res.status(404).json({ error: "없는 경로" });
   });
   // 처리하지 못한 오류 (DB 오류 등). 내부 메시지는 응답에 넣지 않고 로그에만 남긴다.
-  app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  // 오류에 4xx 상태가 붙어 있으면(Express·미들웨어가 표시한 잘못된 요청) 그 코드를 쓴다.
+  // 응답을 이미 보내기 시작했으면 Express 기본 처리기로 넘긴다 (연결을 닫는다). (7단계 판단 4)
+  app.use((error: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) {
+      next(error);
+      return;
+    }
+    const status = (error as { status?: unknown; statusCode?: unknown } | null)?.status ?? (error as { statusCode?: unknown } | null)?.statusCode;
+    if (typeof status === "number" && status >= 400 && status < 500) {
+      res.status(status).json({ error: "잘못된 요청" });
+      return;
+    }
     console.error("[api] 처리 실패:", error);
     res.status(500).json({ error: "서버 오류" });
   });
