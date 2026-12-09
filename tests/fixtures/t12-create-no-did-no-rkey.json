@@ -1,0 +1,20 @@
+{
+  "$type": "message",
+  "payload": {
+    "$type": "network.bsky.jetstream.subscribeEvents#commit",
+    "seq": 123456789,
+    "time": "2026-12-07T07:00:00.123456Z",
+    "operation": "create",
+    "collection": "app.bsky.feed.post",
+    "rev": "3mqvnw25ous2z",
+    "cid": "bafyrei...",
+    "record": {
+      "$type": "app.bsky.feed.post",
+      "text": "안녕하세요",
+      "langs": [
+        "ko"
+      ],
+      "createdAt": "2026-12-07T07:00:00.000Z"
+    }
+  }
+}
