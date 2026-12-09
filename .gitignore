@@ -6,3 +6,8 @@ CLAUDE.md
 .claude/
 docs/
 skills-lock.json
+
+# 다른 AI 도구 설정 (로컬 전용)
+.agents/
+.codex/
+AGENTS.md
