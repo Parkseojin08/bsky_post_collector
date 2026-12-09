@@ -155,12 +155,29 @@ export function errorRowFromMalformed(error: Error, raw: string, receivedAt: Dat
  * 실제 DB 메시지(PostgresError)는 cause에 있으므로 cause를 먼저 쓴다.
  */
 export function dbErrorReason(error: unknown): string {
-  if (error instanceof Error && error.cause instanceof Error) return error.cause.message;
-  return error instanceof Error ? error.message : String(error);
+  // 감싼 오류(RecordErrorFailed → DrizzleQueryError → PostgresError)는 가장 안쪽 메시지를 쓴다.
+  let current: unknown = error;
+  while (current instanceof Error && current.cause instanceof Error) current = current.cause;
+  return current instanceof Error ? current.message : String(current);
 }
 
-/** errors 테이블에 한 행을 기록하고 error_id를 돌려준다. 실패하면 예외를 그대로 던진다 (호출하는 쪽에서 처리, 4-4). */
+/** errors 기록 실패. 기록하려던 행(원래 reason·type)을 함께 실어, 호출한 쪽이 다시 기록할 때 쓰게 한다 (4-4). */
+export class RecordErrorFailed extends Error {
+  constructor(
+    readonly row: NewErrorRow,
+    cause: unknown,
+  ) {
+    super("errors 기록 실패", { cause });
+    this.name = "RecordErrorFailed";
+  }
+}
+
+/** errors 테이블에 한 행을 기록하고 error_id를 돌려준다. 실패하면 RecordErrorFailed를 던진다 (호출하는 쪽에서 처리, 4-4). */
 export async function recordError(db: Db, row: NewErrorRow): Promise<number> {
-  const [saved] = await db.insert(errors).values(row).returning({ errorId: errors.errorId });
-  return saved!.errorId;
+  try {
+    const [saved] = await db.insert(errors).values(row).returning({ errorId: errors.errorId });
+    return saved!.errorId;
+  } catch (error) {
+    throw new RecordErrorFailed(row, error);
+  }
 }

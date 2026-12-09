@@ -1,0 +1,5 @@
+{
+  "$type": "error",
+  "error": "ConsumerTooSlow",
+  "message": "too far behind (test4x4)"
+}

@@ -24,8 +24,8 @@ export interface JetstreamHandlers {
   onEvent: (event: JetstreamEvent, raw: string, receivedAt: Date) => Promise<void> | void;
   /** SDK가 해석에 실패해 건너뛴 프레임. raw는 실패한 프레임 원문(알 수 없으면 null). SDK가 기다리지 않으므로 동기로 처리한다. */
   onMalformed?: (error: Error, raw: string | null, receivedAt: Date) => void;
-  /** 서버가 보낸 오류 프레임($type: error, 예: ConsumerTooSlow). 형식 오류가 아니다. */
-  onServerError?: (error: XrpcSubscriptionError) => void;
+  /** 서버가 보낸 오류 프레임($type: error, 예: ConsumerTooSlow). 형식 오류가 아니다. raw는 그 프레임 원문. SDK가 기다리지 않으므로 동기로 처리한다. */
+  onServerError?: (error: XrpcSubscriptionError, raw: string | null, receivedAt: Date) => void;
   /** seq 없는 서버 알림(#info). */
   onInfo?: (info: { name: string; message?: string }) => void;
   /** 재연결 시도 알림. transport를 직접 넣으면 불리지 않는다. */
@@ -86,7 +86,7 @@ export async function runJetstream(options: JetstreamOptions): Promise<void> {
     liveTransport: capturing,
     onError: (error) => {
       if (error instanceof XrpcSubscriptionError) {
-        options.onServerError?.(error);
+        options.onServerError?.(error, lastRaw, lastReceivedAt);
         return;
       }
       options.onMalformed?.(error, lastRaw, lastReceivedAt);
