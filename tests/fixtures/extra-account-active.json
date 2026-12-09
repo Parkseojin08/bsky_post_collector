@@ -1,0 +1,15 @@
+{
+  "$type": "message",
+  "payload": {
+    "$type": "network.bsky.jetstream.subscribeEvents#account",
+    "did": "did:plc:test4x3c",
+    "seq": 200000032,
+    "time": "2026-12-07T07:20:00.123456Z",
+    "account": {
+      "did": "did:plc:test4x3c",
+      "active": true,
+      "seq": 98765,
+      "time": "2026-12-07T07:20:00Z"
+    }
+  }
+}
