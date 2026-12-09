@@ -42,6 +42,7 @@ bun install
 | 키 | 내용 | 필요한 시점 |
 | --- | --- | --- |
 | `DATABASE_URL` | PostgreSQL 접속 주소 | 실행 시 |
+| `DATABASE_READ_URL` | 조회 API용 읽기 전용 접속 주소 (posts SELECT만) | 실행 시 |
 | `PORT_BACKEND` | 조회 API 포트 | 실행 시 |
 | `PORT_FRONTEND` | 화면 포트 (현재 범위 밖, 쓰지 않음) | - |
 | `JETSTREAM_URL` | Jetstream v2 실시간 주소. 예: `wss://jetstream.us-east.bsky.network/xrpc/network.bsky.jetstream.subscribeEvents` | 실행 시 |
