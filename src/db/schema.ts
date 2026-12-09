@@ -6,7 +6,7 @@ import { bigint, index, jsonb, pgEnum, pgTable, text, timestamp } from "drizzle-
 // 3. enum
 export const postType = pgEnum("post_type", ["create", "update", "delete"]);
 export const postStatus = pgEnum("post_status", ["existing", "delete", "account_deleted"]);
-export const errorType = pgEnum("error_type", ["create", "update", "delete", "error"]);
+export const errorType = pgEnum("error_type", ["create", "update", "delete", "error", "account"]);
 
 // 1. 게시글 테이블
 export const posts = pgTable(

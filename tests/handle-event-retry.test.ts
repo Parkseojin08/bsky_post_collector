@@ -4,13 +4,14 @@ import { join } from "node:path";
 import type { LiveTransport } from "@bsky/jetstream";
 import type { NewErrorRow } from "../src/db/schema";
 import { handleEvent, handleMalformed, type Db } from "../src/collector/handle-event";
+import { handleAccount, type AccountEvent } from "../src/collector/account";
 import { runJetstream, type JetstreamEvent } from "../src/collector/jetstream";
 
 // 4-4 판단 2: errors 기록이 실패했을 때 다시 기록하는 경로 (DB 없이 가짜 db로 확인).
 // 실제 DB 트랜잭션 안에서는 첫 실패 뒤 트랜잭션이 중단돼 재시도가 반드시 실패하므로 가짜 db를 쓴다.
 // 가짜 db: posts 조회는 항상 빈 결과, errors insert는 정해진 횟수만큼 실패한 뒤 성공하고 넣은 행을 모은다.
 
-function fakeDb(failInserts: number, failMessage = "가짜 DB 오류") {
+function fakeDb(failInserts: number, failMessage = "가짜 DB 오류", failTransaction = false) {
   const inserted: NewErrorRow[] = [];
   let failures = 0;
   const db = {
@@ -30,7 +31,8 @@ function fakeDb(failInserts: number, failMessage = "가짜 DB 오류") {
     update: () => {
       throw new Error("쓰이지 않아야 함");
     },
-    transaction: () => {
+    transaction: async () => {
+      if (failTransaction) throw new Error("갱신 실패 (감싼 오류)", { cause: new Error("가짜 갱신 오류") });
       throw new Error("쓰이지 않아야 함");
     },
   } as unknown as Db;
@@ -97,5 +99,30 @@ describe("4-4 errors 재기록", () => {
 
     expect(outcome).toEqual({ result: "failed", reason: "가짜 DB 오류", errorId: null });
     expect(inserted).toHaveLength(0);
+  });
+
+  test("account 이벤트의 갱신이 DB에서 실패하면 errors.type은 account (명세서 2장)", async () => {
+    const { db, inserted } = fakeDb(0, "가짜 DB 오류", true);
+    const raw = readFileSync(join(import.meta.dir, "fixtures", "t15-account-deleted-a.json"), "utf8");
+    const event = (await parse(raw)) as AccountEvent;
+    const outcome = await handleAccount(db, event, raw, new Date());
+
+    expect(outcome.result).toBe("error");
+    expect(inserted).toHaveLength(1);
+    expect(inserted[0]!.reason).toEqual(["가짜 갱신 오류"]);
+    expect(inserted[0]!.type).toBe("account");
+    expect(inserted[0]!.did).toBe("did:plc:test4x3a");
+  });
+
+  test("account 이벤트의 errors 기록이 실패해 다시 기록해도 type account 유지", async () => {
+    const { db, inserted } = fakeDb(1, "가짜 DB 오류", true);
+    const raw = readFileSync(join(import.meta.dir, "fixtures", "t15-account-deleted-a.json"), "utf8");
+    const event = await parse(raw);
+    const outcome = await handleEvent(db, event, raw, new Date());
+
+    expect(outcome.result).toBe("failed");
+    expect(inserted).toHaveLength(1);
+    expect(inserted[0]!.reason).toEqual(["가짜 갱신 오류", "가짜 DB 오류"]);
+    expect(inserted[0]!.type).toBe("account");
   });
 });

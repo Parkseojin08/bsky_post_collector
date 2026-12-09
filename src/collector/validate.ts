@@ -119,6 +119,8 @@ export function errorRowFromEvent(
       const record: unknown = commit.record;
       row.createdAt = isRecordObject(record) ? parseDatetime(record.createdAt) : null;
     }
+  } else if (event.kind === "account") {
+    row.type = "account"; // account 이벤트는 account (명세서 2장)
   }
   return row;
 }
