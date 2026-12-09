@@ -15,6 +15,7 @@ import { handleCommit, type CommitEvent, type CommitOutcome } from "../src/colle
 //
 // 입력은 데이터 형식 분석서의 create/delete 예시를 복사해 아래 필드만 바꿨다.
 // extra-update-bad-time.json: t08-update.json에서 payload.time -> "not-a-time" (4-2 판단 4)
+// extra-update-missing-row-bad-time.json: t09-update-missing-row.json에서 payload.time -> "not-a-time" (명세서 4장 함께 담기)
 // 모든 파일 공통: payload.did "did:plc:abc123" -> "did:plc:test4x2" (실제 데이터에 없는 테스트용 did)
 // - t05-create.json (create 예시): payload.rkey -> "test4x2post1". 순서 1(create)과 순서 2(같은 create, T-05)에 같은 원문을 쓴다.
 // - t08-update.json (create 예시): payload.operation -> "update", payload.rkey -> "test4x2post1",
@@ -331,6 +332,19 @@ describe("4-2 판단 4 (time 형식 오류)", () => {
     expect(r.error?.reason).toEqual(["time 형식 오류"]);
     expect(r.error?.type).toBe("update");
     expect(r.after).toEqual(r.before);
+  });
+
+  test("추가 없는 게시글에 time 형식도 틀린 update: errors에 [행 없음, time 형식 오류] (명세서 4장 함께 담기)", async () => {
+    const input = await parseCommit("extra-update-missing-row-bad-time.json");
+    const uri = `at://${DID}/app.bsky.feed.post/test4x2none9`;
+    const r = await inRollback(async (tx) => {
+      const outcome = await handleCommit(tx, input.event, input.raw, input.receivedAt);
+      return { outcome, rows: await readPosts(tx, uri), error: await readError(tx, outcome) };
+    });
+    expect(r.outcome.result).toBe("error");
+    expect(r.error?.reason).toEqual(["행 없음", "time 형식 오류"]);
+    expect(r.error?.type).toBe("update");
+    expect(r.rows).toHaveLength(0);
   });
 });
 

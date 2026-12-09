@@ -25,6 +25,7 @@ import { handleAccount, type AccountEvent, type AccountOutcome } from "../src/co
 //     time -> "2026-12-07T07:21:00.123456Z"
 // - t16-update-account-deleted-row.json (create 예시): did -> test4x3a, operation -> "update", rkey -> "test4x3apost1",
 //     seq -> 200000012, time -> "2026-12-07T07:22:00.123456Z", record.text -> "수정한 글"
+// - extra-update-account-deleted-bad-time.json (추가): t16-update-account-deleted-row.json에서 seq -> 200000015, time -> "not-a-time" (명세서 4장 함께 담기)
 // - t16-delete-account-deleted-row.json (delete 예시): did -> test4x3a, rkey -> "test4x3apost1", seq -> 200000013,
 //     time -> "2026-12-07T07:23:00.123456Z"
 // - extra-account-deleted-no-posts.json (account 예시): did -> test4x3b (게시글 없음), payload.seq -> 200000020
@@ -321,6 +322,24 @@ describe("4-3 추가 (4-3 판단 1과 범위 밖 확인)", () => {
     expect(d2After).toEqual(res.before[1]!); // status delete, seq 200000042, type delete 그대로
     expect(d2After!.status).toBe("delete");
     expect(d2After!.seq).toBe(200000042);
+  });
+
+  test("추가 account_deleted 행에 time 형식도 틀린 update: errors에 [삭제된 계정의 행에 create·update·delete, time 형식 오류], 행 변화 없음", async () => {
+    const c1 = await parseCommit("t15-create-a1.json");
+    const acc = await parseAccount("t15-account-deleted-a.json");
+    const upd = await parseCommit("extra-update-account-deleted-bad-time.json");
+    const res = await inRollback(async (tx) => {
+      await handleCommit(tx, c1.event, c1.raw, c1.receivedAt);
+      await handleAccount(tx, acc.event, acc.raw, acc.receivedAt);
+      const before = await readPostsByDid(tx, DID_A);
+      const outcome = await handleCommit(tx, upd.event, upd.raw, upd.receivedAt);
+      return { outcome, before, after: await readPostsByDid(tx, DID_A), error: await readError(tx, outcome) };
+    });
+    expect(res.outcome.result).toBe("error");
+    expect(res.error?.reason).toEqual(["삭제된 계정의 행에 create·update·delete", "time 형식 오류"]);
+    expect(res.error?.type).toBe("update");
+    expect(res.error?.uri).toBe(URI_A1);
+    expect(res.after).toEqual(res.before);
   });
 
   test("추가 active true(status 없음) account: skipped(out_of_scope), 게시글 행 그대로", async () => {
