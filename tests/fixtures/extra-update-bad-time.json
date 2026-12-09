@@ -1,0 +1,22 @@
+{
+  "$type": "message",
+  "payload": {
+    "$type": "network.bsky.jetstream.subscribeEvents#commit",
+    "did": "did:plc:test4x2",
+    "seq": 123456800,
+    "time": "not-a-time",
+    "operation": "update",
+    "collection": "app.bsky.feed.post",
+    "rkey": "test4x2post1",
+    "rev": "3mqvnw25ous2z",
+    "cid": "bafyrei...",
+    "record": {
+      "$type": "app.bsky.feed.post",
+      "text": "수정한 글",
+      "langs": [
+        "ko"
+      ],
+      "createdAt": "2026-12-07T07:00:00.000Z"
+    }
+  }
+}

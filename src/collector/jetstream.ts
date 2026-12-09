@@ -14,7 +14,7 @@ import {
 // 이벤트도 지연 실행(async generator)이라 한 프레임씩 넘어온다. 그래서 그 시점의 lastRaw가 해당 프레임의 원문이다.
 // 이 전제는 live에만 맞다. replay/snapshot(7단계)에는 쓸 수 없다. SDK를 올리면 가짜 transport 테스트로 다시 확인한다.
 
-const COLLECTION = "app.bsky.feed.post";
+export const COLLECTION = "app.bsky.feed.post";
 const KINDS = ["commit", "account"] as const;
 
 export type JetstreamEvent = RawEvent;
