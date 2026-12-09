@@ -25,7 +25,7 @@ export const COMMIT_REASON = {
   UPDATE_DELETED: "삭제된 행에 update",
   DELETE_DELETED: "삭제된 행에 delete",
   ACCOUNT_DELETED: "삭제된 계정의 행에 create·update·delete",
-  DELETE_NO_ROW: "행 없음(delete)",
+  DELETE_NO_ROW: "행 없음", // update의 행 없음과 같은 문구 (명세서 4장)
 } as const;
 
 /** db 또는 트랜잭션. */

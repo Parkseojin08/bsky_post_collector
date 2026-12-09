@@ -273,7 +273,7 @@ describe("4-2 별도 입력", () => {
     expect(r.rows).toHaveLength(0);
   });
 
-  test("T-07 없는 게시글의 delete: 넘김(행 없음(delete)), posts·errors 행 수 변화 없음", async () => {
+  test("T-07 없는 게시글의 delete: 넘김(행 없음), posts·errors 행 수 변화 없음", async () => {
     const input = await parseCommit("t07-delete-missing-row.json");
     const uri = `at://${DID}/app.bsky.feed.post/test4x2none7`;
     const r = await inRollback(async (tx) => {
@@ -288,7 +288,7 @@ describe("4-2 별도 입력", () => {
         rows: await readPosts(tx, uri),
       };
     });
-    expect(r.outcome).toEqual({ result: "skipped", uri, reason: "행 없음(delete)" });
+    expect(r.outcome).toEqual({ result: "skipped", uri, reason: "행 없음" });
     expect(r.errorCount).toBe(0);
     expect(r.dp).toBe(0);
     expect(r.de).toBe(0);
