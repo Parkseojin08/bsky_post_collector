@@ -1,5 +1,13 @@
 import { useEffect, useState } from "react";
-import { ApiError, COLLECTOR_PORTS, getCollectorStatus, type PostFilter } from "./api";
+import {
+  ApiError,
+  COLLECTOR_PORTS,
+  SUPERVISOR_ENABLED,
+  getCollectorStatus,
+  getManagedCollectors,
+  type ManagedCollector,
+  type PostFilter,
+} from "./api";
 import { Badge } from "./Badge";
 import { countKinds, type CollectorSnapshot } from "./collectors";
 import { errorText } from "./format";
@@ -35,6 +43,10 @@ export function App() {
   const [collectors, setCollectors] = useState<CollectorSnapshot[]>(() =>
     COLLECTOR_PORTS.map((port) => ({ port, status: null, fetchedAt: null, error: null, offline: false })),
   );
+  // 관리 창구(bun run collectors)가 알려 주는 수집기 프로세스 목록. 켜고 끄기에 쓴다. null이면 아직 모름.
+  const [managed, setManaged] = useState<{ list: ManagedCollector[] | null; error: string | null }>({ list: null, error: null });
+  // 켜기·끄기 직후 바로 다시 읽도록 바꾸는 값
+  const [pollKey, setPollKey] = useState(0);
 
   // 수집기 상태는 5초마다 모든 포트에 동시에 묻는다. 앞 요청이 아직 안 끝났으면 취소하고 새로 보낸다.
   useEffect(() => {
@@ -45,8 +57,8 @@ export function App() {
       controller?.abort();
       const current = new AbortController();
       controller = current;
-      await Promise.all(
-        COLLECTOR_PORTS.map(async (port) => {
+      await Promise.all([
+        ...COLLECTOR_PORTS.map(async (port) => {
           try {
             const status = await getCollectorStatus(port, current.signal);
             update(port, { status, fetchedAt: Date.now(), error: null, offline: false });
@@ -55,7 +67,15 @@ export function App() {
             update(port, { error: errorText(e), offline: e instanceof ApiError && e.status === 0 });
           }
         }),
-      );
+        (async () => {
+          if (!SUPERVISOR_ENABLED) return;
+          try {
+            setManaged({ list: await getManagedCollectors(current.signal), error: null });
+          } catch (e) {
+            if (!current.signal.aborted) setManaged({ list: null, error: errorText(e) });
+          }
+        })(),
+      ]);
     };
     void load();
     const timer = setInterval(load, STATUS_POLL_MS);
@@ -63,7 +83,7 @@ export function App() {
       clearInterval(timer);
       controller?.abort();
     };
-  }, []);
+  }, [pollKey]);
 
   const selectPost = (uri: string) => {
     setSelection((prev) => ({ uri, key: (prev?.key ?? 0) + 1 }));
@@ -80,7 +100,9 @@ export function App() {
     <div className="min-h-screen bg-zinc-50 text-zinc-900">
       <header className="sticky top-0 z-10 border-b border-zinc-200 bg-white">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-4 px-4 py-3">
-          <h1 className="text-lg font-semibold">Post Collector</h1>
+          <h1 className="text-lg font-semibold cursor-pointer" onClick={() => setTab("list")}>
+            Post Collector
+          </h1>
           <nav role="tablist" aria-label="화면" className="flex gap-1">
             {TABS.map((t) => (
               <button
@@ -111,7 +133,7 @@ export function App() {
           <PostDetail selection={selection} onDidClick={filterByDid} />
         </div>
         <div hidden={tab !== "status"}>
-          <StatusView collectors={collectors} />
+          <StatusView collectors={collectors} managed={managed} onChanged={() => setPollKey((k) => k + 1)} />
         </div>
       </main>
     </div>

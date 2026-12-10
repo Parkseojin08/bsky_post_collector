@@ -30,6 +30,8 @@ export interface CollectorStatus {
   status_code: number | null;
   last_seq: number | null;
   last_event_at: string | null;
+  /** 마지막으로 처리한 이벤트 자체의 시각. 지금과의 차이가 실시간보다 늦은 정도 */
+  last_event_time: string | null;
 }
 
 export interface PostFilter {
@@ -63,10 +65,15 @@ export class ApiError extends Error {
 const BASE = "/api";
 
 /** offlineMessage: 서버에 닿지 못했을 때(status 0)의 문구. 조회 API와 수집기는 따로 실행되므로 다르게 쓴다. */
-async function request<T>(path: string, signal?: AbortSignal, offlineMessage = "조회 API에 연결할 수 없습니다"): Promise<T> {
+async function request<T>(
+  path: string,
+  signal?: AbortSignal,
+  offlineMessage = "조회 API에 연결할 수 없습니다",
+  method: "GET" | "POST" = "GET",
+): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(BASE + path, { signal });
+    res = await fetch(BASE + path, { signal, method });
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") throw error;
     throw new ApiError(0, offlineMessage);
@@ -117,4 +124,31 @@ export const COLLECTOR_PORTS: readonly number[] = __COLLECTOR_PORTS__;
 /** 수집기 하나의 상태. 수집기는 프로세스마다 자기 포트로 /status를 연다 (bun run collector --port N). 꺼져 있으면 ApiError(0). */
 export function getCollectorStatus(port: number, signal?: AbortSignal): Promise<CollectorStatus> {
   return request<CollectorStatus>(`/collectors/${port}/status`, signal, "수집기에 연결할 수 없습니다");
+}
+
+declare const __SUPERVISOR_ENABLED__: boolean;
+
+/** 관리 창구(루트 .env PORT_SUPERVISOR)를 쓰는지. 없으면 화면에서 켜고 끌 수 없다. */
+export const SUPERVISOR_ENABLED: boolean = __SUPERVISOR_ENABLED__;
+
+/** 관리 창구가 보여 주는 수집기 하나 (bun run collectors가 띄운 프로세스). */
+export interface ManagedCollector {
+  port: number;
+  running: boolean;
+  stopping: boolean;
+  pid: number | null;
+  started_at: string | null;
+}
+
+const SUPERVISOR_OFFLINE = "관리 창구(bun run collectors)에 연결할 수 없습니다";
+
+/** 관리 창구의 수집기 목록. */
+export async function getManagedCollectors(signal?: AbortSignal): Promise<ManagedCollector[]> {
+  const body = await request<{ collectors: ManagedCollector[] }>("/supervisor/collectors", signal, SUPERVISOR_OFFLINE);
+  return body.collectors;
+}
+
+/** 수집기 켜기·끄기. 끄기는 수집기가 정리하며 끝날 때까지(최대 10초) 기다린다. */
+export function controlCollector(port: number, action: "start" | "stop"): Promise<unknown> {
+  return request(`/supervisor/collectors/${port}/${action}`, undefined, SUPERVISOR_OFFLINE, "POST");
 }

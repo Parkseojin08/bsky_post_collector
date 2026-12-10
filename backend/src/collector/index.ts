@@ -176,6 +176,11 @@ export interface CollectorStatus {
   last_seq: number | null;
   /** 마지막으로 이벤트를 처리한 시각 (ISO). 없으면 null. */
   last_event_at: string | null;
+  /**
+   * 마지막으로 처리한 이벤트 자체의 시각 (Jetstream v2 이벤트의 time, ISO). 없거나 해석할 수 없으면 null.
+   * 지금 시각과의 차이가 실시간보다 얼마나 늦었는지다 (last_event_at은 처리한 시각이라 늦음을 알 수 없다).
+   */
+  last_event_time: string | null;
 }
 
 /** 수집기 상태를 기록한다. 수집기는 쓰고, API는 snapshot()으로 읽는다. */
@@ -187,15 +192,18 @@ export class StatusTracker {
     status_code: null,
     last_seq: null,
     last_event_at: null,
+    last_event_time: null,
   };
 
   phase(phase: CollectorStatus["phase"]): void {
     this.#status.phase = phase;
   }
 
-  processed(seq: number, at: Date = new Date()): void {
+  processed(seq: number, at: Date = new Date(), eventTime: string | null = null): void {
     this.#status.last_seq = seq;
     this.#status.last_event_at = at.toISOString();
+    const t = eventTime === null ? NaN : Date.parse(eventTime);
+    this.#status.last_event_time = Number.isNaN(t) ? null : new Date(t).toISOString();
   }
 
   running(): void {
@@ -282,7 +290,7 @@ export async function runCollector(options: CollectorOptions): Promise<Collector
             onEvent: async (event, raw, receivedAt) => {
               received = true;
               await handlers.onEvent(event, raw, receivedAt);
-              status?.processed(event.seq);
+              status?.processed(event.seq, new Date(), event.time);
             },
             onProgress: (count, seq) => console.log(`[replay] ${count}건 처리 (seq ${seq})`),
           });
@@ -347,7 +355,7 @@ export async function runCollector(options: CollectorOptions): Promise<Collector
           onEvent: async (event, raw, receivedAt) => {
             received = true;
             await handlers.onEvent(event, raw, receivedAt);
-            status?.processed(event.seq);
+            status?.processed(event.seq, new Date(), event.time);
           },
           onInfo: (info) => console.log("[collector] info:", info.name, info.message ?? ""),
           onReconnect: (error, n) => console.warn(`[collector] SDK 재연결 (${n}):`, String(error)),

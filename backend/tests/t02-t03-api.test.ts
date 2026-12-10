@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { TransactionRollbackError, like, sql } from "drizzle-orm";
 import { closeDb, db } from "../src/db/client";
 import { posts } from "../src/db/schema";
-import { createApp, createStatusApp } from "../src/api/index";
+import { createApp, createStatusApp, createSupervisorApp, type ManagedCollector } from "../src/api/index";
 import { StatusTracker, type CollectorStatus } from "../src/collector/index";
 
 // 6단계 조회 API: T-02, T-03 (테스트 기획서) + 6단계 확인 항목
@@ -431,7 +431,7 @@ describe("6단계 조회 API", () => {
           const again = await api.get("/status");
           tracker.phase("reconnecting");
           const reconnecting = await api.get("/status");
-          tracker.processed(28000000002, at2);
+          tracker.processed(28000000002, at2, "2026-12-09T01:59:30Z");
           tracker.stopped("rejected", 426);
           const rejected = await api.get("/status");
           tracker.stopped("error", null);
@@ -444,15 +444,15 @@ describe("6단계 조회 API", () => {
 
     expect(res.initial).toEqual({
       status: 200,
-      body: { state: "running", phase: null, stop_reason: null, status_code: null, last_seq: null, last_event_at: null },
+      body: { state: "running", phase: null, stop_reason: null, status_code: null, last_seq: null, last_event_at: null, last_event_time: null },
     });
     expect(res.running).toEqual({
       status: 200,
-      body: { state: "running", phase: "live", stop_reason: null, status_code: null, last_seq: 28000000001, last_event_at: "2026-12-09T01:02:03.456Z" },
+      body: { state: "running", phase: "live", stop_reason: null, status_code: null, last_seq: 28000000001, last_event_at: "2026-12-09T01:02:03.456Z", last_event_time: null },
     });
     expect(res.tooOld).toEqual({
       status: 200,
-      body: { state: "stopped", phase: null, stop_reason: "cursor_too_old", status_code: 400, last_seq: 28000000001, last_event_at: "2026-12-09T01:02:03.456Z" },
+      body: { state: "stopped", phase: null, stop_reason: "cursor_too_old", status_code: 400, last_seq: 28000000001, last_event_at: "2026-12-09T01:02:03.456Z", last_event_time: null },
     });
     expect(res.again.body).toEqual({
       state: "running",
@@ -461,10 +461,11 @@ describe("6단계 조회 API", () => {
       status_code: null,
       last_seq: 28000000001,
       last_event_at: "2026-12-09T01:02:03.456Z",
+      last_event_time: null,
     });
     expect(res.rejected).toEqual({
       status: 200,
-      body: { state: "stopped", phase: null, stop_reason: "rejected", status_code: 426, last_seq: 28000000002, last_event_at: "2026-12-09T02:00:00.000Z" },
+      body: { state: "stopped", phase: null, stop_reason: "rejected", status_code: 426, last_seq: 28000000002, last_event_at: "2026-12-09T02:00:00.000Z", last_event_time: "2026-12-09T01:59:30.000Z" },
     });
     // 7단계 판단 4: 재연결 대기 phase, 예상하지 못한 종료 stop_reason error
     expect(res.reconnecting.body.phase).toBe("reconnecting");
@@ -475,6 +476,7 @@ describe("6단계 조회 API", () => {
       status_code: null,
       last_seq: 28000000002,
       last_event_at: "2026-12-09T02:00:00.000Z",
+      last_event_time: "2026-12-09T01:59:30.000Z",
     });
   });
 
@@ -629,6 +631,67 @@ describe("6단계 조회 API", () => {
     }));
     expect(res.apiStatus).toEqual({ status: 404, body: { error: "없는 경로" } });
     expect(res.statusPosts).toEqual({ status: 404, body: { error: "없는 경로" } });
+  });
+});
+
+// 관리 창구 (CLAUDE.md 수집기 켜고 끄기 결정): 수집기 POST /shutdown, 관리 창구 목록·켜기·끄기.
+describe("수집기 켜고 끄기", () => {
+  async function serve<T>(app: ReturnType<typeof createStatusApp>, fn: (base: string) => Promise<T>): Promise<T> {
+    const server = await new Promise<ReturnType<typeof app.listen>>((resolve, reject) => {
+      const s = app.listen(0, "127.0.0.1", (error?: Error) => (error ? reject(error) : resolve(s)));
+    });
+    try {
+      return await fn(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }
+  const call = async (url: string, method = "GET"): Promise<{ status: number; body: any }> => {
+    const res = await fetch(url, { method });
+    return { status: res.status, body: await res.json() };
+  };
+
+  test("수집기 상태 서버: onShutdown이 있으면 POST /shutdown이 202로 답하고 종료를 부른다. 없으면 404", async () => {
+    let called = 0;
+    const withShutdown = createStatusApp(() => new StatusTracker().snapshot(), () => void called++);
+    const res = await serve(withShutdown, async (base) => ({ shutdown: await call(`${base}/shutdown`, "POST"), status: await call(`${base}/status`) }));
+    expect(res.shutdown).toEqual({ status: 202, body: { stopping: true } });
+    expect(called).toBe(1);
+    expect(res.status.status).toBe(200);
+    const without = await serve(createStatusApp(() => new StatusTracker().snapshot()), (base) => call(`${base}/shutdown`, "POST"));
+    expect(without).toEqual({ status: 404, body: { error: "없는 경로" } });
+  });
+
+  test("관리 창구: 목록, 켜기(없는 포트 404, 켜져 있으면 409), 끄기(꺼져 있으면 409), 잘못된 경로 404", async () => {
+    const running = new Set<number>([3101]);
+    const known = [3101, 3102];
+    const list = (): ManagedCollector[] =>
+      known.map((port) => ({ port, running: running.has(port), stopping: false, pid: running.has(port) ? 1 : null, started_at: null }));
+    const app = createSupervisorApp({
+      list,
+      start: (port) => (!known.includes(port) ? "unknown" : running.has(port) ? "running" : (running.add(port), "ok")),
+      stop: async (port) => (!known.includes(port) ? "unknown" : !running.has(port) ? "stopped" : (running.delete(port), "ok")),
+    });
+    const res = await serve(app, async (base) => ({
+      list: await call(`${base}/collectors`),
+      startOff: await call(`${base}/collectors/3102/start`, "POST"),
+      startOn: await call(`${base}/collectors/3102/start`, "POST"),
+      startUnknown: await call(`${base}/collectors/9999/start`, "POST"),
+      startBad: await call(`${base}/collectors/abc/start`, "POST"),
+      stopOn: await call(`${base}/collectors/3101/stop`, "POST"),
+      stopOff: await call(`${base}/collectors/3101/stop`, "POST"),
+      after: await call(`${base}/collectors`),
+      getStart: await call(`${base}/collectors/3101/start`),
+    }));
+    expect(res.list.body.collectors.map((c: ManagedCollector) => [c.port, c.running])).toEqual([[3101, true], [3102, false]]);
+    expect(res.startOff).toEqual({ status: 202, body: { starting: true } });
+    expect(res.startOn).toEqual({ status: 409, body: { error: "이미 켜져 있음" } });
+    expect(res.startUnknown).toEqual({ status: 404, body: { error: "PORT_COLLECTORS에 없는 포트" } });
+    expect(res.startBad.status).toBe(404);
+    expect(res.stopOn).toEqual({ status: 200, body: { stopped: true } });
+    expect(res.stopOff).toEqual({ status: 409, body: { error: "이미 꺼져 있음" } });
+    expect(res.after.body.collectors.map((c: ManagedCollector) => [c.port, c.running])).toEqual([[3101, false], [3102, true]]);
+    expect(res.getStart).toEqual({ status: 404, body: { error: "없는 경로" } });
   });
 });
 
