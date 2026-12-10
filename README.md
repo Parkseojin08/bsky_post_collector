@@ -171,21 +171,33 @@ frontend/                # Vite + React + TS, 따로 설치·실행
 ├─ vite.config.ts        # 개발 서버 포트, /api 프록시, Tailwind
 └─ src/
    ├─ main.tsx           # 진입점
-   ├─ index.css          # Tailwind
-   ├─ api.ts             # 조회 API 클라이언트
-   ├─ App.tsx            # 탭, 수집기 상태 5초 갱신
-   ├─ PostList.tsx       # 목록 탭
-   ├─ SearchView.tsx     # 검색 탭 (검색어, 사진·언어·기간 조건)
-   ├─ Author.tsx         # 작성자 [이름 · @핸들]
-   ├─ profiles.ts        # Bluesky 공개 API로 프로필 조회
-   ├─ moderation.ts      # Bluesky 라벨로 사진 가리기
-   ├─ batch.ts           # 외부 API에 25개씩 묶어 묻고 기억하는 공통 도우미
-   ├─ PostDetail.tsx     # 상세 탭 (사진, 링크 카드)
-   ├─ StatusView.tsx     # 상태 탭 (수집기 여러 개)
-   ├─ collectors.ts      # 수집기 상태 분류·집계
-   ├─ embed.ts           # 사진·링크 카드·콘텐츠 라벨 (Bluesky CDN 주소)
-   ├─ Badge.tsx          # 배지
-   └─ format.ts          # 시각·문구 도우미
+   ├─ App.tsx            # 탭 전환, 수집기 상태 5초 갱신
+   ├─ index.css          # Tailwind, 색 토큰(밝은·어두운 화면)
+   ├─ pages/             # 탭 화면
+   │  ├─ PostList.tsx    # 목록 탭
+   │  ├─ SearchView.tsx  # 검색 탭 (검색어, 사진·언어·기간 조건, 성인물 숨기기)
+   │  ├─ PostDetail.tsx  # 상세 탭 (사진, 링크 카드)
+   │  └─ StatusView.tsx  # 상태 탭 (수집기 여러 개, 켜기·끄기)
+   ├─ components/        # 여러 화면이 같이 쓰는 부품
+   │  ├─ Author.tsx      # 작성자 [이름 · @핸들]
+   │  ├─ Badge.tsx       # 배지
+   │  ├─ Pager.tsx       # 번호 페이지 버튼
+   │  ├─ BottomTabs.tsx  # 휴대폰 아래쪽 탭 바
+   │  ├─ StatusSummary.tsx # 머리글 수집기 요약
+   │  └─ ThemeToggle.tsx # 밝은·어두운 화면 토글
+   ├─ hooks/
+   │  └─ usePagedPosts.ts # 20개씩 번호 페이지 (cursor로 받아 기억)
+   ├─ api/
+   │  └─ backend.ts      # 조회 API·수집기 상태·관리 창구 요청
+   ├─ bluesky/           # Bluesky 공개 API·CDN
+   │  ├─ profiles.ts     # 작성자 이름·핸들
+   │  ├─ moderation.ts   # 라벨로 사진 가리기·성인물 판단
+   │  ├─ embed.ts        # 사진·링크 카드 (CDN 주소), 작성자 라벨
+   │  └─ batch.ts        # 25개씩 묶어 묻고 기억하는 공통 도우미
+   └─ lib/               # 도우미
+      ├─ format.ts       # 시각·문구·배지 색
+      ├─ collectors.ts   # 수집기 상태 분류·집계
+      └─ tabs.ts         # 탭 목록
 ```
 
 ## 진행 상황

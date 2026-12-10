@@ -1,5 +1,5 @@
 // 여러 수집기의 상태 (PORT_COLLECTORS의 포트마다 GET /status). App이 5초마다 모두 다시 읽는다.
-import type { CollectorStatus } from "./api";
+import type { CollectorStatus } from "../api/backend";
 
 /**
  * 수집기 하나의 상태 조회 결과. fetchedAt은 마지막으로 성공한 시각, error는 마지막 시도의 오류.

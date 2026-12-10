@@ -1,4 +1,4 @@
-import { shownHandle, useProfile } from "./profiles";
+import { shownHandle, useProfile } from "../bluesky/profiles";
 
 /**
  * 작성자 표시: [사용자 이름 · @핸들]. 이름이 없으면 핸들만, 프로필을 못 찾으면 DID.

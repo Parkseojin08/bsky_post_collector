@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from "react";
-import { type Post, type PostFilter } from "./api";
-import { Pager, usePagedPosts } from "./paging";
-import { Author } from "./Author";
-import { linkCard, postImages } from "./embed";
-import { postText, shortTime } from "./format";
-import { usePostWarning } from "./moderation";
+import { type Post, type PostFilter } from "../api/backend";
+import { Pager } from "../components/Pager";
+import { usePagedPosts } from "../hooks/usePagedPosts";
+import { Author } from "../components/Author";
+import { linkCard, postImages } from "../bluesky/embed";
+import { postText, shortTime } from "../lib/format";
+import { usePostWarning } from "../bluesky/moderation";
 
 const Q_MAX = 100;
 

@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { SUPERVISOR_ENABLED, controlCollector, type ManagedCollector } from "./api";
-import { Badge } from "./Badge";
-import { KIND_BADGE, KIND_LABEL, collectorKind, countKinds, type CollectorKind, type CollectorSnapshot } from "./collectors";
-import { PHASE_SHORT, STOP_REASON_LABEL, errorText, formatTime, relativeTime } from "./format";
+import { SUPERVISOR_ENABLED, controlCollector, type ManagedCollector } from "../api/backend";
+import { Badge } from "../components/Badge";
+import { KIND_BADGE, KIND_LABEL, collectorKind, countKinds, type CollectorKind, type CollectorSnapshot } from "../lib/collectors";
+import { PHASE_SHORT, STOP_REASON_LABEL, errorText, formatTime, relativeTime } from "../lib/format";
 
 interface Props {
   collectors: CollectorSnapshot[];

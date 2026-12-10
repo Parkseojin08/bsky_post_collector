@@ -1,10 +1,11 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { type Post, type PostFilter, type PostStatus, type PostType } from "./api";
-import { Author } from "./Author";
-import { Badge } from "./Badge";
-import { resolveActor } from "./profiles";
-import { Pager, usePagedPosts } from "./paging";
-import { STATUS_BADGE, TYPE_BADGE, errorText, formatTime, postText, shortTime } from "./format";
+import { type Post, type PostFilter, type PostStatus, type PostType } from "../api/backend";
+import { Author } from "../components/Author";
+import { Badge } from "../components/Badge";
+import { resolveActor } from "../bluesky/profiles";
+import { Pager } from "../components/Pager";
+import { usePagedPosts } from "../hooks/usePagedPosts";
+import { STATUS_BADGE, TYPE_BADGE, errorText, formatTime, postText, shortTime } from "../lib/format";
 
 const STATUSES: PostStatus[] = ["existing", "delete", "account_deleted"];
 const TYPES: PostType[] = ["create", "update", "delete"];

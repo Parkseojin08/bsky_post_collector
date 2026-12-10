@@ -1,11 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ApiError, getPost, type Post } from "./api";
-import type { Selection } from "./App";
-import { Author } from "./Author";
-import { Badge } from "./Badge";
-import { linkCard, postImages, safeHref, type LinkCard, type PostImage } from "./embed";
-import { usePostWarning } from "./moderation";
-import { STATUS_BADGE, TYPE_BADGE, errorText, formatTime, postText, shortTime } from "./format";
+import { ApiError, getPost, type Post } from "../api/backend";
+import type { Selection } from "../App";
+import { Author } from "../components/Author";
+import { Badge } from "../components/Badge";
+import { linkCard, postImages, safeHref, type LinkCard, type PostImage } from "../bluesky/embed";
+import { usePostWarning } from "../bluesky/moderation";
+import { STATUS_BADGE, TYPE_BADGE, errorText, formatTime, postText, shortTime } from "../lib/format";
 
 interface Props {
   selection: Selection | null;

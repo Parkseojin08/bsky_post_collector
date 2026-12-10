@@ -1,5 +1,5 @@
 // 화면에서 같이 쓰는 작은 도우미: 시각 표시, 오류 문구, 배지 색.
-import { ApiError, type CollectorStatus, type PostStatus, type PostType } from "./api";
+import { ApiError, type CollectorStatus, type PostStatus, type PostType } from "../api/backend";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
