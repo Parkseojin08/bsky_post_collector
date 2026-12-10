@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { getPosts, type Post, type PostFilter } from "./api";
+import { Author } from "./Author";
 import { contentWarning, linkCard, postImages } from "./embed";
 import { errorText, formatTime, postText } from "./format";
 
@@ -295,10 +296,10 @@ function PostCard({ post, onSelect }: { post: Post; onSelect: (uri: string) => v
       className="flex w-full gap-3 rounded border border-zinc-200 bg-white p-3 text-left hover:border-zinc-400 focus:outline-2 focus:outline-sky-500"
     >
       <div className="min-w-0 flex-1 space-y-1">
-        <p className="flex gap-2 text-xs text-zinc-500">
-          <span className="truncate font-mono">{post.did}</span>
-          <span className="shrink-0">{formatTime(post.created_at)}</span>
-        </p>
+        <div className="flex items-center gap-2 text-sm">
+          <Author did={post.did} />
+          <span className="shrink-0 text-xs text-zinc-500">{formatTime(post.created_at)}</span>
+        </div>
         {text ? <p className="line-clamp-3 break-words whitespace-pre-wrap">{text}</p> : <p className="text-zinc-500">(본문 없음)</p>}
         {card?.title && <p className="truncate text-sm text-sky-800">링크: {card.title}</p>}
         {images.length > 1 && <p className="text-xs text-zinc-500">사진 {images.length}장</p>}

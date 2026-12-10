@@ -123,7 +123,7 @@ bun run dev
 - 개발 서버 포트는 루트 `.env`의 `PORT_FRONTEND`, `/api/collectors/{포트}/status`는 그 포트의 수집기(`PORT_COLLECTORS`), 그 밖의 `/api/*` 요청은 조회 API(`PORT_BACKEND`)로 넘깁니다.
 - `bun run build`로 타입 검사와 빌드를 합니다 (`dist/`는 커밋하지 않음).
 
-화면은 탭 4개입니다. 백엔드 API는 `GET /posts`(검색어 `q` 포함), `GET /posts?uri=`, 수집기마다 `GET /status`를 씁니다.
+화면은 탭 4개입니다. 작성자는 Bluesky 공개 API(`app.bsky.actor.getProfiles`)에서 받은 `[이름 · @핸들]`로 보여 줍니다 (못 받으면 DID). 백엔드 API는 `GET /posts`(검색어 `q` 포함), `GET /posts?uri=`, 수집기마다 `GET /status`를 씁니다.
 
 | 탭 | 내용 |
 | --- | --- |
@@ -173,6 +173,8 @@ frontend/                # Vite + React + TS, 따로 설치·실행
    ├─ App.tsx            # 탭, 수집기 상태 5초 갱신
    ├─ PostList.tsx       # 목록 탭
    ├─ SearchView.tsx     # 검색 탭 (검색어, 사진·언어·기간 조건)
+   ├─ Author.tsx         # 작성자 [이름 · @핸들]
+   ├─ profiles.ts        # Bluesky 공개 API로 프로필 조회 (25개씩 묶음, 기억)
    ├─ PostDetail.tsx     # 상세 탭 (사진, 링크 카드)
    ├─ StatusView.tsx     # 상태 탭 (수집기 여러 개)
    ├─ collectors.ts      # 수집기 상태 분류·집계

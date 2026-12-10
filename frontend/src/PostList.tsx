@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { getPosts, type Post, type PostFilter, type PostStatus, type PostType } from "./api";
+import { Author } from "./Author";
 import { Badge } from "./Badge";
 import { STATUS_BADGE, TYPE_BADGE, errorText, formatTime, postText } from "./format";
 
@@ -135,7 +136,7 @@ export function PostList({ filter, onFilterChange, onSelect, selectedUri }: Prop
 
       {filter.did && (
         <p className="flex items-center gap-2 text-sm text-zinc-600">
-          작성자: <span className="font-mono text-xs">{filter.did}</span>
+          작성자: <Author did={filter.did} />
           <button
             type="button"
             onClick={() => onFilterChange({ ...filter, did: undefined })}
@@ -186,17 +187,17 @@ export function PostList({ filter, onFilterChange, onSelect, selectedUri }: Prop
                   }`}
                 >
                   <td className="px-3 py-2 font-mono text-xs whitespace-nowrap text-zinc-600">{formatTime(post.created_at)}</td>
-                  <td className="max-w-48 px-3 py-2">
+                  <td className="max-w-56 px-3 py-2">
                     <button
                       type="button"
-                      title={`${post.did} 의 글만 보기`}
+                      aria-label="이 작성자의 글만 보기"
                       onClick={(e) => {
                         e.stopPropagation();
                         onFilterChange({ ...filter, did: post.did });
                       }}
-                      className="block max-w-full truncate font-mono text-xs text-sky-700 hover:underline"
+                      className="block max-w-full text-left text-sm hover:underline"
                     >
-                      {post.did}
+                      <Author did={post.did} avatar={false} />
                     </button>
                   </td>
                   <td className="max-w-xl px-3 py-2">

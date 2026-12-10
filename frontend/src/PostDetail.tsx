@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ApiError, getPost, type Post } from "./api";
 import type { Selection } from "./App";
+import { Author } from "./Author";
 import { Badge } from "./Badge";
 import { contentWarning, linkCard, postImages, safeHref, type LinkCard, type PostImage } from "./embed";
 import { STATUS_BADGE, TYPE_BADGE, errorText, formatTime, postText } from "./format";
@@ -69,10 +70,11 @@ export function PostDetail({ selection, onDidClick }: Props) {
               type="button"
               title="이 작성자의 글만 보기"
               onClick={() => onDidClick(post.did)}
-              className="font-mono text-xs break-all text-sky-700 hover:underline"
+              className="text-left hover:underline"
             >
-              {post.did}
+              <Author did={post.did} />
             </button>
+            <span className="block font-mono text-xs break-all text-zinc-500">{post.did}</span>
           </Row>
           <Row label="status / type">
             <span className="flex gap-2">
