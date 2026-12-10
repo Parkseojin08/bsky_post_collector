@@ -17,7 +17,11 @@ interface Props {
   selectedUri: string | null;
 }
 
-/** 목록 탭: 필터, 표, 더 보기. 새 글이 계속 들어오므로 자동으로 다시 읽지 않고 '새로고침'으로만 첫 페이지를 다시 읽는다. */
+/**
+ * 목록 탭: 필터, 표, 더 보기. 새 글이 계속 들어오므로 자동으로 다시 읽지 않는다.
+ * '적용'과 '새로고침'은 모두 지금 화면에 입력된 조건으로 첫 페이지부터 다시 읽는다.
+ * (onFilterChange에 늘 새 객체를 넘기므로 조건이 같아도 다시 읽는다.)
+ */
 export function PostList({ filter, onFilterChange, onSelect, selectedUri }: Props) {
   // 입력 중인 필터 (적용 전). 적용된 필터가 바뀌면(did 클릭 등) 따라간다.
   const [draft, setDraft] = useState<PostFilter>(filter);
@@ -32,7 +36,6 @@ export function PostList({ filter, onFilterChange, onSelect, selectedUri }: Prop
   const [loading, setLoading] = useState<"first" | "more" | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [reloadKey, setReloadKey] = useState(0);
   const moreRef = useRef<AbortController | null>(null);
 
   // 첫 페이지. 필터 적용·새로고침 때 앞 요청(더 보기 포함)을 취소한다.
@@ -57,7 +60,7 @@ export function PostList({ filter, onFilterChange, onSelect, selectedUri }: Prop
         if (!controller.signal.aborted) setLoading(null);
       });
     return () => controller.abort();
-  }, [filter, reloadKey]);
+  }, [filter]);
 
   const loadMore = () => {
     if (!cursor || loading) return;
@@ -78,8 +81,13 @@ export function PostList({ filter, onFilterChange, onSelect, selectedUri }: Prop
       });
   };
 
-  const apply = async (e: FormEvent) => {
+  const submit = (e: FormEvent) => {
     e.preventDefault();
+    void apply();
+  };
+
+  /** 화면에 입력된 조건(작성자·status·type)을 적용하고 첫 페이지부터 다시 읽는다. */
+  const apply = async () => {
     const base = { status: draft.status, type: draft.type };
     // 작성자 칩이 있으면 그 작성자를 유지한다. 입력이 있으면 DID나 핸들을 DID로 바꾼다.
     const text = authorInput.trim();
@@ -106,7 +114,7 @@ export function PostList({ filter, onFilterChange, onSelect, selectedUri }: Prop
 
   return (
     <section className="space-y-3">
-      <form onSubmit={apply} className="flex flex-wrap items-end gap-2 rounded border border-zinc-200 bg-white p-3 text-sm">
+      <form onSubmit={submit} className="flex flex-wrap items-end gap-2 rounded border border-zinc-200 bg-white p-3 text-sm">
         <div className="flex min-w-64 flex-1 flex-col gap-1">
           <span className="text-xs text-zinc-500">작성자</span>
           {filter.did ? (
@@ -172,7 +180,8 @@ export function PostList({ filter, onFilterChange, onSelect, selectedUri }: Prop
         </button>
         <button
           type="button"
-          onClick={() => setReloadKey((k) => k + 1)}
+          disabled={resolving}
+          onClick={() => void apply()}
           className="rounded border border-zinc-300 px-3 py-1.5 hover:bg-zinc-100"
         >
           새로고침
