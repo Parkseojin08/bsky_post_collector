@@ -88,23 +88,12 @@ export function safeHref(uri: string): string | null {
   }
 }
 
-/** 작성자가 붙인 콘텐츠 라벨(record.labels, selfLabels) 중 사진을 가릴 것. Bluesky 기본 앱도 이 값들은 경고 후 보여 준다. */
-const WARN_LABELS: Record<string, string> = {
-  porn: "성인물",
-  sexual: "선정적",
-  nudity: "노출",
-  "graphic-media": "잔인하거나 충격적인 사진",
-};
-
 /**
- * 사진을 가려야 하면 그 이유, 아니면 null. 작성자가 직접 붙인 라벨만 안다.
- * Bluesky 모더레이션 서비스가 따로 붙인 라벨은 record에 없으므로 여기서 걸러지지 않는다.
+ * 작성자가 직접 붙인 콘텐츠 라벨 값 (record.labels.values[].val, selfLabels).
+ * Bluesky 모더레이션 서비스가 붙인 라벨은 record에 없다 (moderation.ts가 따로 받는다).
  */
-export function contentWarning(record: Obj): string | null {
+export function selfLabelValues(record: Obj): string[] {
   const labels = record.labels;
-  if (!isObj(labels) || !Array.isArray(labels.values)) return null;
-  const reasons = labels.values
-    .map((v) => (isObj(v) ? WARN_LABELS[str(v.val)] : undefined))
-    .filter((r): r is string => r !== undefined);
-  return reasons.length > 0 ? [...new Set(reasons)].join(", ") : null;
+  if (!isObj(labels) || !Array.isArray(labels.values)) return [];
+  return labels.values.map((v) => (isObj(v) ? str(v.val) : "")).filter((v) => v !== "");
 }

@@ -42,6 +42,17 @@ interface Filters {
 
 const EMPTY_FILTERS: Filters = { hasImage: false, lang: "", period: "all", from: "", to: "" };
 
+/** '성인물 숨기기' 선택을 브라우저에 기억하는 키. 처음에는 켜져 있다. */
+const HIDE_ADULT_KEY = "postCollector.hideAdult";
+
+function loadHideAdult(): boolean {
+  try {
+    return localStorage.getItem(HIDE_ADULT_KEY) !== "false";
+  } catch {
+    return true;
+  }
+}
+
 /** 로컬 날짜 YYYY-MM-DD의 0시(+days일)를 ISO로. 잘못된 값이면 undefined. */
 function localDayStart(date: string, days = 0): string | undefined {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
@@ -82,6 +93,16 @@ function badRange(f: Filters): boolean {
 export function SearchView({ onSelect }: { onSelect: (uri: string) => void }) {
   const [input, setInput] = useState("");
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
+  // 성인물 라벨이 붙은 글을 목록에서 뺄지. API 조건이 아니라 화면에서 거른다 (라벨은 Bluesky에서 받으므로).
+  const [hideAdult, setHideAdult] = useState(loadHideAdult);
+  const toggleHideAdult = (value: boolean) => {
+    setHideAdult(value);
+    try {
+      localStorage.setItem(HIDE_ADULT_KEY, String(value));
+    } catch {
+      // 저장하지 못해도 이번 화면에서는 적용된다
+    }
+  };
   /** 마지막으로 검색한 검색어. null이면 아직 검색 전. */
   const [query, setQuery] = useState<string | null>(null);
   const [applied, setApplied] = useState<PostFilter | null>(null);
@@ -224,6 +245,10 @@ export function SearchView({ onSelect }: { onSelect: (uri: string) => void }) {
               />
             </span>
           )}
+          <label className="flex items-center gap-1.5 rounded border border-zinc-300 px-2 py-1.5">
+            <input type="checkbox" checked={hideAdult} onChange={(e) => toggleHideAdult(e.target.checked)} />
+            성인물 숨기기
+          </label>
           {(filters.hasImage || filters.lang || filters.period !== "all") && (
             <button type="button" onClick={() => changeFilters(EMPTY_FILTERS)} className="text-xs text-zinc-500 underline hover:text-zinc-800">
               조건 지우기
@@ -247,15 +272,13 @@ export function SearchView({ onSelect }: { onSelect: (uri: string) => void }) {
 
       <ul aria-busy={loading === "first"} className={`space-y-3 transition-opacity ${loading === "first" ? "opacity-50" : ""}`}>
         {posts.map((post) => (
-          <li key={post.uri}>
-            <PostCard post={post} onSelect={onSelect} />
-          </li>
+          <PostCard key={post.uri} post={post} onSelect={onSelect} hideAdult={hideAdult} />
         ))}
       </ul>
 
       {posts.length > 0 && (
         <div className="flex items-center justify-center gap-3 text-sm text-zinc-500">
-          <span>{posts.length}건</span>
+          <span>불러온 {posts.length}건{hideAdult && " (성인물은 숨김)"}</span>
           {loading === "more" ? (
             <span>불러오는 중</span>
           ) : loading ? null : cursor ? (
@@ -282,42 +305,49 @@ function describe(q: string, f: Filters): string {
   return parts.join(" · ") || "조건";
 }
 
-function PostCard({ post, onSelect }: { post: Post; onSelect: (uri: string) => void }) {
+/**
+ * 검색 결과 카드 하나 (li). hideAdult면 성인물 라벨이 붙은 글은 그리지 않는다.
+ * 라벨을 받는 동안에도 그리지 않는다 (성인물이 잠깐이라도 보이지 않게).
+ */
+function PostCard({ post, onSelect, hideAdult }: { post: Post; onSelect: (uri: string) => void; hideAdult: boolean }) {
   const text = postText(post.record);
   const images = postImages(post.did, post.record);
   const card = linkCard(post.did, post.record);
   const thumb = images[0]?.thumb ?? card?.thumb ?? null;
   // 작성자나 Bluesky가 성인물·잔인함 라벨을 붙인 글은 작은 그림을 흐리게 한다 (상세에서 눌러야 보인다).
   // Bluesky 라벨을 받는 동안에도 흐리게 둔다 (잠깐이라도 그대로 보이지 않게).
-  const { loading: labelsLoading, reason: warning } = usePostWarning(post.uri, post.record);
+  const { loading: labelsLoading, reason: warning, adult } = usePostWarning(post.uri, post.record);
   const blurred = labelsLoading || warning !== null;
+  if (hideAdult && (labelsLoading || adult)) return null;
 
   return (
-    <button
-      type="button"
-      onClick={() => onSelect(post.uri)}
-      className="flex w-full gap-3 rounded border border-zinc-200 bg-white p-3 text-left hover:border-zinc-400 focus:outline-2 focus:outline-sky-500"
-    >
-      <div className="min-w-0 flex-1 space-y-1">
-        <div className="flex items-center gap-2 text-sm">
-          <Author did={post.did} />
-          <span className="shrink-0 text-xs text-zinc-500">{formatTime(post.created_at)}</span>
+    <li>
+      <button
+        type="button"
+        onClick={() => onSelect(post.uri)}
+        className="flex w-full gap-3 rounded border border-zinc-200 bg-white p-3 text-left hover:border-zinc-400 focus:outline-2 focus:outline-sky-500"
+      >
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex items-center gap-2 text-sm">
+            <Author did={post.did} />
+            <span className="shrink-0 text-xs text-zinc-500">{formatTime(post.created_at)}</span>
+          </div>
+          {text ? <p className="line-clamp-3 break-words whitespace-pre-wrap">{text}</p> : <p className="text-zinc-500">(본문 없음)</p>}
+          {card?.title && <p className="truncate text-sm text-sky-800">링크: {card.title}</p>}
+          {images.length > 1 && <p className="text-xs text-zinc-500">사진 {images.length}장</p>}
+          {warning && <p className="text-xs text-amber-700">주의: {warning}</p>}
         </div>
-        {text ? <p className="line-clamp-3 break-words whitespace-pre-wrap">{text}</p> : <p className="text-zinc-500">(본문 없음)</p>}
-        {card?.title && <p className="truncate text-sm text-sky-800">링크: {card.title}</p>}
-        {images.length > 1 && <p className="text-xs text-zinc-500">사진 {images.length}장</p>}
-        {warning && <p className="text-xs text-amber-700">주의: {warning}</p>}
-      </div>
-      {thumb && (
-        <img
-          src={thumb}
-          alt={images[0]?.alt ?? ""}
-          loading="lazy"
-          referrerPolicy="no-referrer"
-          onError={(e) => (e.currentTarget.style.display = "none")}
-          className={`h-24 w-24 shrink-0 rounded bg-zinc-100 object-cover ${blurred ? "blur-xl" : ""}`}
-        />
-      )}
-    </button>
+        {thumb && (
+          <img
+            src={thumb}
+            alt={images[0]?.alt ?? ""}
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            onError={(e) => (e.currentTarget.style.display = "none")}
+            className={`h-24 w-24 shrink-0 rounded bg-zinc-100 object-cover ${blurred ? "blur-xl" : ""}`}
+          />
+        )}
+      </button>
+    </li>
   );
 }
