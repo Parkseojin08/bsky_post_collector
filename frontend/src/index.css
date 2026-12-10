@@ -1,1 +1,55 @@
 @import "tailwindcss";
+
+/*
+ * 디자인 토큰. 컴포넌트가 쓰는 zinc(회색)·sky(파랑) 색표를 이 화면의 색으로 바꿔 전체에 한 번에 적용한다.
+ * - zinc → 남색 잉크 계열 (글자·선·바탕). 900 = 잉크 #16233F, 50 = 바탕 #F4F7FB
+ * - sky → 스트림 파랑 (링크·선택). 600 = #1F6FEB
+ * 상태색은 Tailwind 기본(emerald 수집 중, amber 늦음, rose 멈춤)을 그대로 쓴다.
+ * 글꼴: Pretendard (index.html에서 불러옴). 숫자는 tabular-nums로 자리를 맞춘다.
+ */
+@theme {
+  --font-sans: "Pretendard Variable", Pretendard, system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+
+  --color-zinc-50: #f4f7fb;
+  --color-zinc-100: #eaf0f7;
+  --color-zinc-200: #dde4ee;
+  --color-zinc-300: #c5d0de;
+  --color-zinc-400: #8d9bb1;
+  --color-zinc-500: #5b6880;
+  --color-zinc-600: #45516a;
+  --color-zinc-700: #333f58;
+  --color-zinc-800: #232f48;
+  --color-zinc-900: #16233f;
+  --color-zinc-950: #0d1730;
+
+  --color-sky-50: #eef5ff;
+  --color-sky-100: #dbe9ff;
+  --color-sky-200: #b9d4ff;
+  --color-sky-500: #3b82f6;
+  --color-sky-600: #1f6feb;
+  --color-sky-700: #1a5fd0;
+  --color-sky-800: #164da8;
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    letter-spacing: -0.005em;
+  }
+  /* 키보드로 움직일 때만 초점 테두리를 분명하게 */
+  :focus-visible {
+    outline: 2px solid var(--color-sky-600);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      transition-duration: 0.01ms !important;
+      animation-duration: 0.01ms !important;
+    }
+  }
+}

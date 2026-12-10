@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { getPosts, type Post, type PostFilter } from "./api";
 import { Author } from "./Author";
 import { linkCard, postImages } from "./embed";
-import { errorText, formatTime, postText } from "./format";
+import { errorText, postText, shortTime } from "./format";
 import { usePostWarning } from "./moderation";
 
 const Q_MAX = 100;
@@ -178,7 +178,7 @@ export function SearchView({ onSelect }: { onSelect: (uri: string) => void }) {
 
   return (
     <section className="mx-auto max-w-3xl space-y-4">
-      <form onSubmit={submit} className="space-y-3 rounded border border-zinc-200 bg-white p-3">
+      <form onSubmit={submit} className="space-y-3 rounded-lg border border-zinc-200 bg-white p-3">
         <div className="flex gap-2">
           <input
             value={input}
@@ -186,19 +186,19 @@ export function SearchView({ onSelect }: { onSelect: (uri: string) => void }) {
             maxLength={Q_MAX}
             placeholder="주제나 제목으로 검색 (예: tennis, 날씨)"
             aria-label="검색어"
-            className="flex-1 rounded border border-zinc-300 bg-white px-3 py-2 text-base"
+            className="min-w-0 flex-1 rounded-md border border-zinc-300 bg-white px-3 py-2 text-base"
           />
           <button
             type="submit"
             disabled={!canSearch}
-            className="rounded bg-zinc-900 px-4 py-2 text-white hover:bg-zinc-700 disabled:bg-zinc-400"
+            className="rounded-md bg-zinc-900 px-4 py-2 font-medium text-white hover:bg-zinc-700 disabled:bg-zinc-400"
           >
             검색
           </button>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-sm">
-          <label className="flex items-center gap-1.5 rounded border border-zinc-300 px-2 py-1.5">
+          <label className="flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-2 py-1.5">
             <input type="checkbox" checked={filters.hasImage} onChange={(e) => changeFilters({ hasImage: e.target.checked })} />
             사진 있는 글만
           </label>
@@ -206,7 +206,7 @@ export function SearchView({ onSelect }: { onSelect: (uri: string) => void }) {
             aria-label="언어"
             value={filters.lang}
             onChange={(e) => changeFilters({ lang: e.target.value })}
-            className="rounded border border-zinc-300 px-2 py-1.5"
+            className="rounded-md border border-zinc-300 bg-white px-2 py-1.5"
           >
             {LANGS.map((l) => (
               <option key={l.value} value={l.value}>
@@ -218,7 +218,7 @@ export function SearchView({ onSelect }: { onSelect: (uri: string) => void }) {
             aria-label="기간"
             value={filters.period}
             onChange={(e) => changeFilters({ period: e.target.value as Period })}
-            className="rounded border border-zinc-300 px-2 py-1.5"
+            className="rounded-md border border-zinc-300 bg-white px-2 py-1.5"
           >
             {PERIODS.map((p) => (
               <option key={p.value} value={p.value}>
@@ -233,7 +233,7 @@ export function SearchView({ onSelect }: { onSelect: (uri: string) => void }) {
                 aria-label="시작 날짜"
                 value={filters.from}
                 onChange={(e) => changeFilters({ from: e.target.value })}
-                className="rounded border border-zinc-300 px-2 py-1"
+                className="rounded-md border border-zinc-300 bg-white px-2 py-1"
               />
               <span className="text-zinc-500">~</span>
               <input
@@ -241,11 +241,11 @@ export function SearchView({ onSelect }: { onSelect: (uri: string) => void }) {
                 aria-label="끝 날짜"
                 value={filters.to}
                 onChange={(e) => changeFilters({ to: e.target.value })}
-                className="rounded border border-zinc-300 px-2 py-1"
+                className="rounded-md border border-zinc-300 bg-white px-2 py-1"
               />
             </span>
           )}
-          <label className="flex items-center gap-1.5 rounded border border-zinc-300 px-2 py-1.5">
+          <label className="flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-2 py-1.5">
             <input type="checkbox" checked={hideAdult} onChange={(e) => toggleHideAdult(e.target.checked)} />
             성인물 숨기기
           </label>
@@ -270,7 +270,10 @@ export function SearchView({ onSelect }: { onSelect: (uri: string) => void }) {
         <p className="py-10 text-center text-sm text-zinc-500">{summary}에 맞는 글이 없습니다</p>
       )}
 
-      <ul aria-busy={loading === "first"} className={`space-y-3 transition-opacity ${loading === "first" ? "opacity-50" : ""}`}>
+      <ul
+        aria-busy={loading === "first"}
+        className={`divide-y divide-zinc-100 overflow-hidden rounded-lg border border-zinc-200 bg-white transition-opacity empty:hidden ${loading === "first" ? "opacity-50" : ""}`}
+      >
         {posts.map((post) => (
           <PostCard key={post.uri} post={post} onSelect={onSelect} hideAdult={hideAdult} />
         ))}
@@ -282,7 +285,7 @@ export function SearchView({ onSelect }: { onSelect: (uri: string) => void }) {
           {loading === "more" ? (
             <span>불러오는 중</span>
           ) : loading ? null : cursor ? (
-            <button type="button" onClick={loadMore} className="rounded border border-zinc-300 bg-white px-4 py-1.5 hover:bg-zinc-100">
+            <button type="button" onClick={loadMore} className="rounded-md border border-zinc-300 bg-white px-5 py-2 hover:bg-zinc-100 sm:py-1.5">
               더 보기
             </button>
           ) : (
@@ -325,14 +328,14 @@ function PostCard({ post, onSelect, hideAdult }: { post: Post; onSelect: (uri: s
       <button
         type="button"
         onClick={() => onSelect(post.uri)}
-        className="flex w-full gap-3 rounded border border-zinc-200 bg-white p-3 text-left hover:border-zinc-400 focus:outline-2 focus:outline-sky-500"
+        className="flex w-full gap-3 p-3 text-left hover:bg-zinc-50 active:bg-zinc-50"
       >
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex items-center gap-2 text-sm">
             <Author did={post.did} />
-            <span className="shrink-0 text-xs text-zinc-500">{formatTime(post.created_at)}</span>
+            <time dateTime={post.created_at} className="ml-auto shrink-0 text-xs text-zinc-500 tabular-nums">{shortTime(post.created_at)}</time>
           </div>
-          {text ? <p className="line-clamp-3 break-words whitespace-pre-wrap">{text}</p> : <p className="text-zinc-500">(본문 없음)</p>}
+          {text ? <p className="line-clamp-3 text-[15px] leading-snug break-words whitespace-pre-wrap">{text}</p> : <p className="text-zinc-500">(본문 없음)</p>}
           {card?.title && <p className="truncate text-sm text-sky-800">링크: {card.title}</p>}
           {images.length > 1 && <p className="text-xs text-zinc-500">사진 {images.length}장</p>}
           {warning && <p className="text-xs text-amber-700">주의: {warning}</p>}
@@ -344,7 +347,7 @@ function PostCard({ post, onSelect, hideAdult }: { post: Post; onSelect: (uri: s
             loading="lazy"
             referrerPolicy="no-referrer"
             onError={(e) => (e.currentTarget.style.display = "none")}
-            className={`h-24 w-24 shrink-0 rounded bg-zinc-100 object-cover ${blurred ? "blur-xl" : ""}`}
+            className={`h-20 w-20 shrink-0 rounded-md bg-zinc-100 object-cover sm:h-24 sm:w-24 ${blurred ? "blur-xl" : ""}`}
           />
         )}
       </button>

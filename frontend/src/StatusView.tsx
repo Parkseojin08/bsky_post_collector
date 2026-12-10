@@ -49,7 +49,7 @@ export function StatusView({ collectors, managed, onChanged }: Props) {
 
   return (
     <section className="space-y-4">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="grid grid-cols-4 gap-2 sm:gap-3">
         <Count label="전체" value={collectors.length} className="text-zinc-900" />
         <Count label="수집 중" value={counts.running} className="text-emerald-700" />
         <Count label="멈춤" value={counts.stopped + counts.error} className="text-rose-700" />
@@ -64,7 +64,7 @@ export function StatusView({ collectors, managed, onChanged }: Props) {
                 type="button"
                 disabled={offPorts.length === 0 || busy.size > 0}
                 onClick={() => void control(offPorts, "start")}
-                className="rounded border border-zinc-300 bg-white px-3 py-1.5 hover:bg-zinc-100 disabled:text-zinc-400"
+                className="rounded-md border border-zinc-300 bg-white px-3 py-2 hover:bg-zinc-100 disabled:text-zinc-400 sm:py-1.5"
               >
                 모두 켜기 ({offPorts.length})
               </button>
@@ -72,7 +72,7 @@ export function StatusView({ collectors, managed, onChanged }: Props) {
                 type="button"
                 disabled={onPorts.length === 0 || busy.size > 0}
                 onClick={() => void control(onPorts, "stop")}
-                className="rounded border border-zinc-300 bg-white px-3 py-1.5 hover:bg-zinc-100 disabled:text-zinc-400"
+                className="rounded-md border border-zinc-300 bg-white px-3 py-2 hover:bg-zinc-100 disabled:text-zinc-400 sm:py-1.5"
               >
                 모두 끄기 ({onPorts.length})
               </button>
@@ -88,7 +88,23 @@ export function StatusView({ collectors, managed, onChanged }: Props) {
       )}
       {actionError && <p className="rounded bg-rose-50 px-3 py-2 text-sm text-rose-800">{actionError}</p>}
 
-      <div className="overflow-x-auto rounded border border-zinc-200 bg-white">
+      {/* 휴대폰: 수집기 한 줄씩. 늦은 정도를 가장 크게 */}
+      <ul className="divide-y divide-zinc-100 overflow-hidden rounded-lg border border-zinc-200 bg-white sm:hidden">
+        {collectors.map((s) => (
+          <MobileCollector
+            key={s.port}
+            snapshot={s}
+            kind={collectorKind(s)}
+            maxSeq={maxSeq}
+            now={now}
+            managed={canControl ? managedOf(s.port) : undefined}
+            busy={busy.has(s.port)}
+            onControl={(action) => void control([s.port], action)}
+          />
+        ))}
+      </ul>
+
+      <div className="hidden overflow-x-auto rounded-lg border border-zinc-200 bg-white sm:block">
         <table className="w-full text-left text-sm">
           <thead className="border-b border-zinc-200 bg-zinc-50 text-xs text-zinc-500">
             <tr>
@@ -139,9 +155,9 @@ export function StatusView({ collectors, managed, onChanged }: Props) {
 
 function Count({ label, value, className }: { label: string; value: number; className: string }) {
   return (
-    <div className="rounded border border-zinc-200 bg-white px-4 py-3">
+    <div className="rounded-lg border border-zinc-200 bg-white px-3 py-2 sm:px-4 sm:py-3">
       <p className="text-xs text-zinc-500">{label}</p>
-      <p className={`text-2xl font-semibold ${className}`}>{value}</p>
+      <p className={`text-xl font-semibold tabular-nums sm:text-2xl ${className}`}>{value}</p>
     </div>
   );
 }
@@ -184,13 +200,13 @@ function CollectorRow({ snapshot, kind, maxSeq, now, managed, busy, onControl }:
 
   return (
     <tr className="border-b border-zinc-100 last:border-0">
-      <td className="px-3 py-2 font-mono">{port}</td>
+      <td className="px-3 py-2 font-medium tabular-nums">{port}</td>
       <td className="px-3 py-2">
         <Badge className={KIND_BADGE[kind]}>{KIND_LABEL[kind]}</Badge>
       </td>
       <td className={`px-3 py-2 ${stale ? "text-zinc-500" : ""}`}>{status?.phase ? PHASE_SHORT[status.phase] : "-"}</td>
-      <td className={`px-3 py-2 font-mono ${stale ? "text-zinc-500" : ""}`}>{seq ?? "-"}</td>
-      <td className="px-3 py-2">{gap === null ? "-" : gap === 0 ? "가장 앞섬" : <span className="font-mono">-{gap}</span>}</td>
+      <td className={`px-3 py-2 tabular-nums ${stale ? "text-zinc-500" : ""}`}>{seq ?? "-"}</td>
+      <td className="px-3 py-2">{gap === null ? "-" : gap === 0 ? "가장 앞섬" : <span className="tabular-nums">-{gap}</span>}</td>
       <td className={`px-3 py-2 whitespace-nowrap ${lag?.className ?? ""}`}>{lag?.text ?? "-"}</td>
       <td className={`px-3 py-2 whitespace-nowrap ${stale ? "text-zinc-500" : ""}`}>
         {status?.last_event_at ? relativeTime(status.last_event_at, now) : "-"}
@@ -224,6 +240,62 @@ function CollectorRow({ snapshot, kind, maxSeq, now, managed, busy, onControl }:
         </td>
       )}
     </tr>
+  );
+}
+
+/** 휴대폰의 수집기 한 줄: 포트·상태 / 실시간보다(크게) / seq 차이·처리 시각 / 켜기·끄기. */
+function MobileCollector({ snapshot, kind, maxSeq, now, managed, busy, onControl }: RowProps) {
+  const { port, status, error } = snapshot;
+  const stale = kind === "offline" || kind === "error";
+  const seq = status?.last_seq ?? null;
+  const gap = !stale && seq !== null && maxSeq !== null ? maxSeq - seq : null;
+  const lag = !stale && status?.last_event_time ? lagText(status.last_event_time, now) : null;
+  const reason = kind === "stopped" && status?.stop_reason ? STOP_REASON_LABEL[status.stop_reason] : kind === "error" ? error : null;
+
+  return (
+    <li className="flex items-center gap-3 px-3 py-3">
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2">
+          <span className="font-semibold tabular-nums">{port}</span>
+          <Badge className={KIND_BADGE[kind]}>{KIND_LABEL[kind]}</Badge>
+          {status?.phase && !stale && <span className="text-xs text-zinc-500">{PHASE_SHORT[status.phase]}</span>}
+        </div>
+        {lag ? (
+          <p className={`mt-1 text-lg leading-tight ${lag.className}`}>{lag.text}</p>
+        ) : (
+          <p className="mt-1 text-sm text-zinc-500">{kind === "offline" ? "꺼져 있음" : "-"}</p>
+        )}
+        <p className="mt-0.5 text-xs text-zinc-500 tabular-nums">
+          {gap === null ? "" : gap === 0 ? "가장 앞섬" : `앞선 수집기보다 seq ${gap.toLocaleString()} 뒤`}
+          {status?.last_event_at && !stale && ` · ${relativeTime(status.last_event_at, now)} 처리`}
+        </p>
+        {reason && <p className="mt-0.5 text-xs text-rose-700">{reason}</p>}
+      </div>
+      {managed !== undefined && managed !== null && (
+        <div className="shrink-0">
+          {busy || managed.stopping ? (
+            <span className="text-xs text-zinc-500">처리 중</span>
+          ) : managed.running ? (
+            <button
+              type="button"
+              onClick={() => onControl("stop")}
+              className="rounded-md border border-rose-300 px-3 py-2 text-sm text-rose-700 active:bg-rose-50"
+            >
+              끄기
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onControl("start")}
+              disabled={kind === "running"}
+              className="rounded-md border border-emerald-300 px-3 py-2 text-sm text-emerald-700 active:bg-emerald-50 disabled:border-zinc-200 disabled:text-zinc-400"
+            >
+              켜기
+            </button>
+          )}
+        </div>
+      )}
+    </li>
   );
 }
 

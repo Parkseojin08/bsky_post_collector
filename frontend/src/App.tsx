@@ -8,7 +8,6 @@ import {
   type ManagedCollector,
   type PostFilter,
 } from "./api";
-import { Badge } from "./Badge";
 import { countKinds, type CollectorSnapshot } from "./collectors";
 import { errorText } from "./format";
 import { PostDetail } from "./PostDetail";
@@ -98,12 +97,13 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-zinc-50 text-zinc-900">
-      <header className="sticky top-0 z-10 border-b border-zinc-200 bg-white">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-4 px-4 py-3">
-          <h1 className="text-lg font-semibold cursor-pointer" onClick={() => setTab("list")}>
+      <header className="sticky top-0 z-20 border-b border-zinc-200 bg-white/95 backdrop-blur">
+        <div className="mx-auto flex max-w-6xl items-center gap-4 px-4 py-2.5 sm:py-3">
+          <h1 className="cursor-pointer text-base font-bold tracking-tight sm:text-lg" onClick={() => setTab("list")}>
             Post Collector
           </h1>
-          <nav role="tablist" aria-label="화면" className="flex gap-1">
+          {/* PC: 위쪽 탭. 휴대폰에서는 아래쪽 탭 바를 쓴다 */}
+          <nav role="tablist" aria-label="화면" className="hidden gap-1 sm:flex">
             {TABS.map((t) => (
               <button
                 key={t.id}
@@ -111,8 +111,8 @@ export function App() {
                 role="tab"
                 aria-selected={tab === t.id}
                 onClick={() => setTab(t.id)}
-                className={`rounded px-3 py-1.5 text-sm ${
-                  tab === t.id ? "bg-zinc-900 text-white" : "text-zinc-600 hover:bg-zinc-100"
+                className={`rounded-md px-3 py-1.5 text-sm ${
+                  tab === t.id ? "bg-zinc-900 font-medium text-white" : "text-zinc-600 hover:bg-zinc-100"
                 }`}
               >
                 {t.label}
@@ -122,7 +122,8 @@ export function App() {
           <StatusSummary collectors={collectors} onClick={() => setTab("status")} />
         </div>
       </header>
-      <main className="mx-auto max-w-6xl px-4 py-4">
+      {/* 휴대폰에서는 아래쪽 탭 바에 가리지 않도록 아래 여백을 둔다 */}
+      <main className="mx-auto max-w-6xl px-3 pt-3 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:px-4 sm:py-4">
         <div hidden={tab !== "list"}>
           <PostList filter={filter} onFilterChange={setFilter} onSelect={selectPost} selectedUri={selection?.uri ?? null} />
         </div>
@@ -136,7 +137,69 @@ export function App() {
           <StatusView collectors={collectors} managed={managed} onChanged={() => setPollKey((k) => k + 1)} />
         </div>
       </main>
+      <BottomTabs tab={tab} onChange={setTab} />
     </div>
+  );
+}
+
+/** 휴대폰 아래쪽 탭 바 (엄지가 닿는 곳). PC에서는 숨긴다. */
+function BottomTabs({ tab, onChange }: { tab: Tab; onChange: (tab: Tab) => void }) {
+  return (
+    <nav
+      role="tablist"
+      aria-label="화면"
+      className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-4 border-t border-zinc-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur sm:hidden"
+    >
+      {TABS.map((t) => {
+        const active = tab === t.id;
+        return (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            onClick={() => onChange(t.id)}
+            className={`flex flex-col items-center gap-0.5 py-2 text-[11px] ${active ? "font-semibold text-sky-600" : "text-zinc-500"}`}
+          >
+            <TabIcon id={t.id} />
+            {t.label}
+          </button>
+        );
+      })}
+    </nav>
+  );
+}
+
+/** 탭 아이콘 (선 아이콘, currentColor). */
+function TabIcon({ id }: { id: Tab }) {
+  const common = { width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true };
+  if (id === "list")
+    return (
+      <svg {...common}>
+        <path d="M8 6h12M8 12h12M8 18h12" />
+        <circle cx="4" cy="6" r="1" />
+        <circle cx="4" cy="12" r="1" />
+        <circle cx="4" cy="18" r="1" />
+      </svg>
+    );
+  if (id === "search")
+    return (
+      <svg {...common}>
+        <circle cx="11" cy="11" r="6.5" />
+        <path d="m20 20-4.2-4.2" />
+      </svg>
+    );
+  if (id === "detail")
+    return (
+      <svg {...common}>
+        <path d="M7 3h7l4 4v14H7z" />
+        <path d="M14 3v4h4M10 12h5M10 16h5" />
+      </svg>
+    );
+  return (
+    <svg {...common}>
+      <path d="M3 12h4l2.5-6 5 12 2.5-6H21" />
+    </svg>
   );
 }
 
@@ -145,17 +208,27 @@ function StatusSummary({ collectors, onClick }: { collectors: CollectorSnapshot[
   const counts = countKinds(collectors);
   const total = collectors.length;
   const problem = counts.stopped + counts.error;
-  let className = "bg-emerald-100 text-emerald-800";
-  if (counts.running === 0) className = "bg-zinc-200 text-zinc-700";
-  if (problem > 0) className = "bg-rose-100 text-rose-800";
+  // 점 색: 문제가 있으면 빨강, 하나도 안 돌면 회색, 그 밖에는 초록
+  const dot = problem > 0 ? "bg-rose-500" : counts.running === 0 ? "bg-zinc-400" : "bg-emerald-500";
+  const extra = [
+    counts.stopped > 0 && `멈춤 ${counts.stopped}`,
+    counts.offline > 0 && `꺼짐 ${counts.offline}`,
+    counts.error > 0 && `확인 불가 ${counts.error}`,
+  ].filter(Boolean);
   return (
-    <button type="button" onClick={onClick} className="ml-auto flex items-center gap-2 text-sm text-zinc-600" title="수집기 상태 보기">
-      <Badge className={className}>
-        수집기 {counts.running}/{total} 수집 중
-        {counts.stopped > 0 && ` · 멈춤 ${counts.stopped}`}
-        {counts.offline > 0 && ` · 꺼짐 ${counts.offline}`}
-        {counts.error > 0 && ` · 확인 불가 ${counts.error}`}
-      </Badge>
+    <button
+      type="button"
+      onClick={onClick}
+      title="수집기 상태 보기"
+      aria-label={`수집기 ${total}개 중 ${counts.running}개 수집 중${extra.length ? `, ${extra.join(", ")}` : ""}`}
+      className="ml-auto flex items-center gap-2 rounded-full border border-zinc-200 bg-white px-3 py-1 text-sm text-zinc-700 tabular-nums hover:bg-zinc-50"
+    >
+      <span className={`h-2 w-2 rounded-full ${dot}`} />
+      <span>
+        <span className="hidden sm:inline">수집 중 </span>
+        {counts.running}/{total}
+      </span>
+      {extra.length > 0 && <span className="hidden text-xs text-zinc-500 sm:inline">{extra.join(", ")}</span>}
     </button>
   );
 }

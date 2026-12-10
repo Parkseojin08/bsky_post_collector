@@ -10,6 +10,14 @@ export function formatTime(iso: string): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
+/** 좁은 화면용 짧은 시각: 올해면 "MM-DD HH:mm", 아니면 "YYYY-MM-DD". */
+export function shortTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  if (d.getFullYear() !== new Date().getFullYear()) return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 /** now 기준 "n초 전" 같은 상대 시각. 미래면 "n초 뒤". */
 export function relativeTime(iso: string, now: number): string {
   const t = new Date(iso).getTime();

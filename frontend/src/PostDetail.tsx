@@ -5,7 +5,7 @@ import { Author } from "./Author";
 import { Badge } from "./Badge";
 import { linkCard, postImages, safeHref, type LinkCard, type PostImage } from "./embed";
 import { usePostWarning } from "./moderation";
-import { STATUS_BADGE, TYPE_BADGE, errorText, formatTime, postText } from "./format";
+import { STATUS_BADGE, TYPE_BADGE, errorText, formatTime, postText, shortTime } from "./format";
 
 interface Props {
   selection: Selection | null;
@@ -53,57 +53,68 @@ export function PostDetail({ selection, onDidClick }: Props) {
   const card = linkCard(post.did, post.record);
 
   return (
-    <article className="space-y-4">
+    // 읽는 순서: 작성자와 본문 → 사진·링크 → 기록 정보 → record 원문 (원문은 접어 둔다)
+    <article className="mx-auto max-w-3xl space-y-3">
       {post.status !== "existing" && (
-        <p className="rounded bg-amber-50 px-3 py-2 text-sm text-amber-800">
+        <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
           {post.status === "delete" ? "삭제된 글입니다." : "작성자 계정이 삭제된 글입니다."} 아래는 마지막으로 받은 내용입니다.
         </p>
       )}
 
-      <div className="rounded border border-zinc-200 bg-white p-4">
-        <dl className="grid grid-cols-[8rem_1fr] gap-x-4 gap-y-2 text-sm">
-          <Row label="uri">
-            <span className="font-mono text-xs break-all">{post.uri}</span>
-          </Row>
-          <Row label="작성자">
-            <button
-              type="button"
-              title="이 작성자의 글만 보기"
-              onClick={() => onDidClick(post.did)}
-              className="text-left hover:underline"
-            >
-              <Author did={post.did} />
-            </button>
-            <span className="block font-mono text-xs break-all text-zinc-500">{post.did}</span>
-          </Row>
-          <Row label="status / type">
-            <span className="flex gap-2">
-              <Badge className={STATUS_BADGE[post.status]}>{post.status}</Badge>
-              <Badge className={TYPE_BADGE[post.type]}>{post.type}</Badge>
-            </span>
-          </Row>
-          <Row label="작성 시각">{formatTime(post.created_at)}</Row>
-          <Row label="수정 시각">{post.updated_at ? formatTime(post.updated_at) : <span className="text-zinc-500">수정 없음</span>}</Row>
-          {langs && <Row label="언어">{langs}</Row>}
-        </dl>
-      </div>
-
-      <div className="rounded border border-zinc-200 bg-white p-4">
-        <h2 className="mb-2 text-xs font-medium text-zinc-500">본문</h2>
+      <div className="rounded-lg border border-zinc-200 bg-white p-4">
+        <div className="flex items-center justify-between gap-3">
+          <button
+            type="button"
+            title="이 작성자의 글만 보기"
+            onClick={() => onDidClick(post.did)}
+            className="min-w-0 text-left text-sm hover:underline"
+          >
+            <Author did={post.did} />
+          </button>
+          <time dateTime={post.created_at} title={formatTime(post.created_at)} className="shrink-0 text-xs text-zinc-500 tabular-nums">
+            {shortTime(post.created_at)}
+          </time>
+        </div>
         {text ? (
-          <p className="text-base break-words whitespace-pre-wrap">{text}</p>
+          <p className="mt-3 text-[17px] leading-relaxed break-words whitespace-pre-wrap">{text}</p>
         ) : (
-          <p className="text-sm text-zinc-500">(본문 없음)</p>
+          <p className="mt-3 text-sm text-zinc-500">(본문 없음)</p>
         )}
       </div>
 
       {images.length > 0 && <Images key={post.uri} uri={post.uri} record={post.record} images={images} />}
       {card && <Card card={card} />}
 
-      <div className="rounded border border-zinc-200 bg-white p-4">
-        <h2 className="mb-2 text-xs font-medium text-zinc-500">record 전체</h2>
-        <pre className="overflow-x-auto rounded bg-zinc-50 p-3 text-xs">{JSON.stringify(post.record, null, 2)}</pre>
+      <div className="rounded-lg border border-zinc-200 bg-white p-4">
+        <h2 className="mb-2 text-xs font-medium text-zinc-500">기록</h2>
+        {/* 휴대폰: 이름 위, 값 아래. PC: 두 칸 */}
+        <dl className="grid grid-cols-1 gap-x-4 text-sm sm:grid-cols-[8rem_1fr] sm:gap-y-2">
+          <Row label="상태">
+            <span className="flex gap-2">
+              <Badge className={STATUS_BADGE[post.status]}>{post.status}</Badge>
+              <Badge className={TYPE_BADGE[post.type]}>{post.type}</Badge>
+            </span>
+          </Row>
+          <Row label="작성 시각">
+            <span className="tabular-nums">{formatTime(post.created_at)}</span>
+          </Row>
+          <Row label="수정 시각">
+            {post.updated_at ? <span className="tabular-nums">{formatTime(post.updated_at)}</span> : <span className="text-zinc-500">수정 없음</span>}
+          </Row>
+          {langs && <Row label="언어">{langs}</Row>}
+          <Row label="작성자 DID">
+            <span className="font-mono text-xs break-all">{post.did}</span>
+          </Row>
+          <Row label="uri">
+            <span className="font-mono text-xs break-all">{post.uri}</span>
+          </Row>
+        </dl>
       </div>
+
+      <details className="rounded-lg border border-zinc-200 bg-white">
+        <summary className="cursor-pointer px-4 py-3 text-sm text-zinc-600">record 원문 보기</summary>
+        <pre className="mx-4 mb-4 overflow-x-auto rounded-md bg-zinc-50 p-3 text-xs">{JSON.stringify(post.record, null, 2)}</pre>
+      </details>
     </article>
   );
 }
@@ -116,7 +127,7 @@ function Images({ uri, record, images }: { uri: string; record: Record<string, u
   const [revealed, setRevealed] = useState(false);
   if (loading && !revealed) {
     return (
-      <div className="rounded border border-zinc-200 bg-white p-4">
+      <div className="rounded-lg border border-zinc-200 bg-white p-4">
         <h2 className="mb-2 text-xs font-medium text-zinc-500">사진 {images.length}장</h2>
         <p className="rounded bg-zinc-100 px-4 py-10 text-center text-sm text-zinc-500">라벨 확인 중</p>
       </div>
@@ -124,7 +135,7 @@ function Images({ uri, record, images }: { uri: string; record: Record<string, u
   }
   if (warning && !revealed) {
     return (
-      <div className="rounded border border-zinc-200 bg-white p-4">
+      <div className="rounded-lg border border-zinc-200 bg-white p-4">
         <h2 className="mb-2 text-xs font-medium text-zinc-500">사진 {images.length}장</h2>
         <div className="flex flex-col items-center gap-2 rounded bg-zinc-100 px-4 py-10 text-sm text-zinc-700">
           <p>"{warning}" 라벨이 붙은 사진입니다.</p>
@@ -136,7 +147,7 @@ function Images({ uri, record, images }: { uri: string; record: Record<string, u
     );
   }
   return (
-    <div className="rounded border border-zinc-200 bg-white p-4">
+    <div className="rounded-lg border border-zinc-200 bg-white p-4">
       <h2 className="mb-2 text-xs font-medium text-zinc-500">사진 {images.length}장</h2>
       <div className={`grid gap-2 ${images.length > 1 ? "grid-cols-2" : "grid-cols-1"}`}>
         {images.map((img) => (
@@ -175,7 +186,7 @@ function Card({ card }: { card: LinkCard }) {
     </div>
   );
   return (
-    <div className="rounded border border-zinc-200 bg-white p-4">
+    <div className="rounded-lg border border-zinc-200 bg-white p-4">
       <h2 className="mb-2 text-xs font-medium text-zinc-500">링크</h2>
       {href ? (
         <a href={href} target="_blank" rel="noreferrer noopener" className="block rounded hover:bg-zinc-50">
@@ -191,8 +202,8 @@ function Card({ card }: { card: LinkCard }) {
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <>
-      <dt className="text-zinc-500">{label}</dt>
-      <dd>{children}</dd>
+      <dt className="pt-2 text-xs text-zinc-500 first:pt-0 sm:pt-0 sm:text-sm">{label}</dt>
+      <dd className="pb-1 sm:pb-0">{children}</dd>
     </>
   );
 }
