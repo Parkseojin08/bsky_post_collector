@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { getStatus, type CollectorStatus, type PostFilter } from "./api";
+import { ApiError, getStatus, type CollectorStatus, type PostFilter } from "./api";
 import { Badge } from "./Badge";
 import { PHASE_SHORT, errorText } from "./format";
 import { PostDetail } from "./PostDetail";
@@ -19,11 +19,15 @@ const TABS: { id: Tab; label: string }[] = [
 
 const STATUS_POLL_MS = 5000;
 
-/** 상태 조회 결과. fetchedAt은 마지막으로 성공한 시각, error는 마지막 시도의 오류. */
+/**
+ * 상태 조회 결과. fetchedAt은 마지막으로 성공한 시각, error는 마지막 시도의 오류.
+ * offline: 수집기 프로세스에 닿지 못함 (꺼져 있음). 수집기와 조회 API는 따로 실행되므로, 이때도 목록·상세는 동작한다.
+ */
 export interface StatusSnapshot {
   status: CollectorStatus | null;
   fetchedAt: number | null;
   error: string | null;
+  offline: boolean;
 }
 
 /** 선택한 글. 같은 글을 다시 눌러도 다시 읽도록 key를 함께 둔다. */
@@ -36,7 +40,7 @@ export function App() {
   const [tab, setTab] = useState<Tab>("list");
   const [filter, setFilter] = useState<PostFilter>({});
   const [selection, setSelection] = useState<Selection | null>(null);
-  const [snapshot, setSnapshot] = useState<StatusSnapshot>({ status: null, fetchedAt: null, error: null });
+  const [snapshot, setSnapshot] = useState<StatusSnapshot>({ status: null, fetchedAt: null, error: null, offline: false });
 
   // 상태는 5초마다 다시 읽는다. 앞 요청이 아직 안 끝났으면 취소하고 새로 보낸다.
   useEffect(() => {
@@ -47,10 +51,10 @@ export function App() {
       controller = current;
       try {
         const status = await getStatus(current.signal);
-        setSnapshot({ status, fetchedAt: Date.now(), error: null });
+        setSnapshot({ status, fetchedAt: Date.now(), error: null, offline: false });
       } catch (e) {
         if (current.signal.aborted) return;
-        setSnapshot((prev) => ({ ...prev, error: errorText(e) }));
+        setSnapshot((prev) => ({ ...prev, error: errorText(e), offline: e instanceof ApiError && e.status === 0 }));
       }
     };
     void load();
@@ -113,10 +117,11 @@ export function App() {
 
 /** 머리글 오른쪽의 상태 요약. 누르면 상태 탭. */
 function StatusSummary({ snapshot, onClick }: { snapshot: StatusSnapshot; onClick: () => void }) {
-  const { status, error } = snapshot;
+  const { status, error, offline } = snapshot;
   let badge;
   // 마지막 읽기가 실패했으면 이전 값(수집 중 등)을 머리글에 내세우지 않는다. 이전 값은 상태 탭에서 본다.
-  if (error) badge = <Badge className="bg-rose-100 text-rose-800">상태를 읽을 수 없음</Badge>;
+  if (offline) badge = <Badge className="bg-zinc-200 text-zinc-700">수집기 꺼짐</Badge>;
+  else if (error) badge = <Badge className="bg-rose-100 text-rose-800">상태를 읽을 수 없음</Badge>;
   else if (!status) badge = <Badge className="bg-zinc-100 text-zinc-600">불러오는 중</Badge>;
   else if (status.state === "stopped") badge = <Badge className="bg-rose-100 text-rose-800">수집 멈춤</Badge>;
   else badge = <Badge className="bg-emerald-100 text-emerald-800">수집 중 · {status.phase ? PHASE_SHORT[status.phase] : "-"}</Badge>;

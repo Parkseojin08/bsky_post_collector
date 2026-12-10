@@ -53,13 +53,14 @@ export class ApiError extends Error {
 
 const BASE = "/api";
 
-async function request<T>(path: string, signal?: AbortSignal): Promise<T> {
+/** offlineMessage: 서버에 닿지 못했을 때(status 0)의 문구. 조회 API와 수집기는 따로 실행되므로 다르게 쓴다. */
+async function request<T>(path: string, signal?: AbortSignal, offlineMessage = "조회 API에 연결할 수 없습니다"): Promise<T> {
   let res: Response;
   try {
     res = await fetch(BASE + path, { signal });
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") throw error;
-    throw new ApiError(0, "백엔드에 연결할 수 없습니다");
+    throw new ApiError(0, offlineMessage);
   }
   if (!res.ok) {
     // 백엔드 오류 본문은 {"error": "..."} (API 설계서 4장). 프록시 오류 등으로 JSON이 아니면 상태 코드만 쓴다.
@@ -70,8 +71,8 @@ async function request<T>(path: string, signal?: AbortSignal): Promise<T> {
     } catch {
       // JSON이 아님
     }
-    // 백엔드가 꺼져 있으면 Vite 프록시가 본문 없이 502·504 등을 돌려준다. 연결 실패로 다룬다.
-    if (message === null && res.status >= 502 && res.status <= 504) throw new ApiError(0, "백엔드에 연결할 수 없습니다");
+    // 서버가 꺼져 있으면 Vite 프록시가 본문 없이 502·504 등을 돌려준다. 연결 실패로 다룬다.
+    if (message === null && res.status >= 502 && res.status <= 504) throw new ApiError(0, offlineMessage);
     throw new ApiError(res.status, message ?? `HTTP ${res.status}`);
   }
   return (await res.json()) as T;
@@ -94,7 +95,7 @@ export function getPost(uri: string, signal?: AbortSignal): Promise<Post> {
   return request<Post>(`/posts?uri=${encodeURIComponent(uri)}`, signal);
 }
 
-/** 수집기 상태. */
+/** 수집기 상태. 수집기 프로세스가 따로 연다 (bun run collector). 꺼져 있으면 ApiError(0). */
 export function getStatus(signal?: AbortSignal): Promise<CollectorStatus> {
-  return request<CollectorStatus>("/status", signal);
+  return request<CollectorStatus>("/status", signal, "수집기에 연결할 수 없습니다");
 }

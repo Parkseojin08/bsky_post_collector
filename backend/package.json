@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "bun run src/index.ts",
+    "collector": "bun run src/index.ts collector",
+    "api": "bun run src/index.ts api",
     "test": "bun test --isolate",
     "recover": "bun run src/index.ts recover",
     "typecheck": "tsc -p ."

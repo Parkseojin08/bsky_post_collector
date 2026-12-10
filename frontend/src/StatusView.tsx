@@ -5,11 +5,20 @@ import { PHASE_LABEL, STOP_REASON_LABEL, formatTime, relativeTime } from "./form
 /** 상태 탭: GET /status (App이 5초마다 다시 읽음) 를 한국어 라벨로 보여 준다. */
 export function StatusView({ snapshot }: { snapshot: StatusSnapshot }) {
   const now = useNow(1000);
-  const { status, fetchedAt, error } = snapshot;
+  const { status, fetchedAt, error, offline } = snapshot;
 
   return (
     <section className="space-y-3">
-      {error && (
+      {offline && (
+        <div className="rounded border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-700">
+          <p className="font-medium">수집기에 연결할 수 없습니다 (꺼져 있음)</p>
+          <p className="text-zinc-500">
+            수집기는 <code className="font-mono">bun run collector</code>로 따로 실행합니다. 목록·상세는 조회 API만 켜져 있으면 볼 수 있습니다.
+            {status && " 아래는 마지막으로 읽은 값입니다."}
+          </p>
+        </div>
+      )}
+      {error && !offline && (
         <p className="rounded bg-rose-50 px-3 py-2 text-sm text-rose-800">
           상태를 읽지 못했습니다: {error}
           {status && " (아래는 마지막으로 읽은 값)"}

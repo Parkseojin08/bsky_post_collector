@@ -17,10 +17,11 @@ Bluesky 게시글(`app.bsky.feed.post`) 이벤트를 Jetstream v2로 받아 Post
 
 ## 구조
 
-수집기와 조회 API는 한 프로세스로 실행됩니다.
+수집기와 조회 API는 따로 실행합니다. 수집기가 꺼져 있어도 저장된 글은 조회할 수 있습니다.
 
 ```
-Jetstream v2 (WebSocket) ──> 수집기 ──> PostgreSQL ──> 조회 API (Express)
+Jetstream v2 (WebSocket) ──> 수집기 ──> PostgreSQL ──> 조회 API (Express, GET /posts)
+                              └─ 상태 서버 (GET /status)
 ```
 
 - 수집기: 게시글 commit 이벤트(create / update / delete)와 account 이벤트를 받습니다.
@@ -47,7 +48,8 @@ bun install
 | --- | --- | --- |
 | `DATABASE_URL` | PostgreSQL 접속 주소 | 실행 시 |
 | `DATABASE_READ_URL` | 조회 API용 읽기 전용 접속 주소 (posts SELECT만) | 실행 시 |
-| `PORT_BACKEND` | 조회 API 포트 | 실행 시 |
+| `PORT_BACKEND` | 조회 API 포트 | 조회 API 실행 시 |
+| `PORT_COLLECTOR` | 수집기 상태(`GET /status`) 포트 | 수집기 실행 시, 프론트 실행 시 |
 | `PORT_FRONTEND` | 프론트 개발 서버 포트 (frontend가 읽음) | 프론트 실행 시 |
 | `JETSTREAM_URL` | Jetstream v2 실시간 주소. 예: `wss://jetstream.us-east.bsky.network/xrpc/network.bsky.jetstream.subscribeEvents` | 실행 시 |
 | `JETSTREAM_API_KEY` | Replay용 API 키 (https://bsky.network/account 에서 발급) | 복구, 36시간 넘게 꺼져 있었을 때 |
@@ -70,13 +72,16 @@ bunx drizzle-kit push --explain
 
 ### 4. 실행
 
+수집기와 조회 API를 각각 다른 터미널에서 켭니다. 하나만 켜도 됩니다.
+
 ```sh
-bun run start
+bun run collector   # 수집기. 상태는 PORT_COLLECTOR의 GET /status
+bun run api         # 조회 API. PORT_BACKEND의 GET /posts (읽기 전용 계정만 씀)
 ```
 
 - 시작 지점은 posts의 가장 큰 seq입니다. posts가 비어 있으면 현재 시점부터 받습니다.
 - 꺼져 있던 시간이 길어 실시간 연결이 거절되면(약 36시간, HTTP 400), `JETSTREAM_API_KEY`가 있을 때 아카이브(Replay)에서 받은 뒤 실시간으로 돌아옵니다. 키가 없으면 멈춥니다.
-- 수집기 상태는 `GET /status`로 확인합니다.
+- 수집기 상태는 수집기 포트(`PORT_COLLECTOR`)의 `GET /status`로 확인합니다. 수집이 멈춰도(4xx 거절 등) 수집기 프로세스는 남아 멈춘 이유를 보여 줍니다.
 
 ### 5. 복구 (DB를 잃었을 때)
 
@@ -87,11 +92,11 @@ bun run recover --after-seq <seq>
 ```
 
 - 아카이브 처음부터 받으려면 `--after-seq 0`을 줍니다. 아카이브는 2026-10-02부터 있어 양이 매우 많습니다.
-- 복구 도중 멈췄으면 `recover`가 아니라 `bun run start`로 다시 시작합니다 (posts가 비어 있지 않아 recover는 거부되고, start는 이어서 받습니다).
+- 복구 도중 멈췄으면 `recover`가 아니라 `bun run collector`로 다시 시작합니다 (posts가 비어 있지 않아 recover는 거부되고, collector는 이어서 받습니다).
 
 ### 6. 프론트엔드
 
-`frontend/`는 Vite + React + TS, 스타일은 Tailwind CSS입니다. 백엔드(`bun run start`)를 켠 상태에서 실행합니다.
+`frontend/`는 Vite + React + TS, 스타일은 Tailwind CSS입니다. 조회 API(`bun run api`)를 켠 상태에서 실행합니다. 수집기는 꺼져 있어도 되고, 그때 상태 탭은 '수집기 꺼짐'으로 보입니다.
 
 ```sh
 cd frontend
@@ -99,7 +104,7 @@ bun install
 bun run dev
 ```
 
-- 개발 서버 포트는 `backend/.env`의 `PORT_FRONTEND`, `/api/*` 요청은 백엔드(`PORT_BACKEND`)로 넘깁니다.
+- 개발 서버 포트는 `backend/.env`의 `PORT_FRONTEND`, `/api/status`는 수집기(`PORT_COLLECTOR`), 그 밖의 `/api/*` 요청은 조회 API(`PORT_BACKEND`)로 넘깁니다.
 - `bun run build`로 타입 검사와 빌드를 합니다 (`dist/`는 커밋하지 않음).
 
 화면은 탭 3개입니다. 백엔드 API는 기존 `GET /posts`, `GET /posts?uri=`, `GET /status`만 씁니다.
@@ -125,7 +130,7 @@ bun run test
 backend/                 # 따로 설치·실행
 ├─ package.json, bun.lock, tsconfig.json, drizzle.config.ts, .env.example
 ├─ src/
-│  ├─ index.ts           # 진입점: DB 확인 → 조회 API 시작 → 수집기 시작, 종료 처리, recover 명령
+│  ├─ index.ts           # 진입점: collector / api / recover 명령, 종료 처리
 │  ├─ db/
 │  │  ├─ client.ts       # DB 연결 (수집기 계정, 조회 API 읽기 계정)
 │  │  └─ schema.ts       # posts, errors, enum, 인덱스
@@ -138,7 +143,7 @@ backend/                 # 따로 설치·실행
 │  │  ├─ account.ts      # account 처리
 │  │  └─ replay.ts       # 아카이브(Replay)에서 받기
 │  └─ api/
-│     ├─ index.ts        # 조회 API 서버, GET /status
+│     ├─ index.ts        # 조회 API 서버(GET /posts), 수집기 상태 서버(GET /status)
 │     └─ posts.ts        # GET /posts
 └─ tests/                # 테스트 (T-01~T-16), fixtures
 frontend/                # Vite + React + TS, 따로 설치·실행

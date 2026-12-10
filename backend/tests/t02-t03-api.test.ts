@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { TransactionRollbackError, like, sql } from "drizzle-orm";
 import { closeDb, db } from "../src/db/client";
 import { posts } from "../src/db/schema";
-import { createApp } from "../src/api/index";
+import { createApp, createStatusApp } from "../src/api/index";
 import { StatusTracker, type CollectorStatus } from "../src/collector/index";
 
 // 6단계 조회 API: T-02, T-03 (테스트 기획서) + 6단계 확인 항목
@@ -16,7 +16,7 @@ import { StatusTracker, type CollectorStatus } from "../src/collector/index";
 // 6단계 판단 2 (/status: state, stop_reason, status_code, last_seq, last_event_at).
 //
 // 방법: 실제 DB 트랜잭션(REPEATABLE READ) 안에서 posts에 테스트 행을 직접 넣고,
-// createApp({ db: tx, getStatus }).listen(0)으로 서버를 띄워 fetch로 호출한 뒤 close, tx.rollback().
+// createApp({ db: tx }) 또는 createStatusApp(getStatus)를 listen(0)으로 서버를 띄워 fetch로 호출한 뒤 close, tx.rollback().
 // 실제 DB에 실제 데이터가 있으므로 목록 확인은 모두 did 필터로 테스트 행만 본다.
 // DELETE는 쓰지 않는다.
 //
@@ -54,10 +54,8 @@ interface Api {
 
 /** 트랜잭션 안에서 서버를 띄우고 fn이 끝나면 닫는다. */
 async function withApi<T>(tx: Tx, fn: (api: Api) => Promise<T>, getStatus?: () => CollectorStatus): Promise<T> {
-  const app = createApp({
-    db: tx,
-    getStatus: getStatus ?? (() => new StatusTracker().snapshot()),
-  });
+  // getStatus가 있으면 수집기 상태 앱(GET /status), 없으면 조회 API 앱(GET /posts).
+  const app = getStatus ? createStatusApp(getStatus) : createApp({ db: tx });
   const server = await new Promise<ReturnType<typeof app.listen>>((resolve, reject) => {
     const s = app.listen(0, (error?: Error) => (error ? reject(error) : resolve(s)));
   });
@@ -478,6 +476,15 @@ describe("6단계 조회 API", () => {
       last_seq: 28000000002,
       last_event_at: "2026-12-09T02:00:00.000Z",
     });
+  });
+
+  test("추가 실행 분리: 조회 API에는 /status가 없고, 수집기 상태 서버에는 /posts가 없다 (둘 다 JSON 404)", async () => {
+    const res = await inRollback(async (tx) => ({
+      apiStatus: await withApi(tx, (api) => api.get("/status")),
+      statusPosts: await withApi(tx, (api) => api.get("/posts"), () => new StatusTracker().snapshot()),
+    }));
+    expect(res.apiStatus).toEqual({ status: 404, body: { error: "없는 경로" } });
+    expect(res.statusPosts).toEqual({ status: 404, body: { error: "없는 경로" } });
   });
 });
 

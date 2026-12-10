@@ -3,21 +3,33 @@ import type { Server } from "node:http";
 import type { CollectorStatus } from "../collector/index";
 import { postsRouter, type Db } from "./posts";
 
-// 조회 API 진입점 (6단계). GET /posts, GET /status.
+// 조회 API (6단계)와 수집기 상태 서버.
+// - 조회 API: GET /posts. 조회 API 프로세스(bun run api)가 PORT_BACKEND로 연다. DB는 읽기 전용 계정.
+// - 상태 서버: GET /status. 수집기 상태는 수집기 프로세스의 메모리 값이라, 수집기 프로세스(bun run collector)가 PORT_COLLECTOR로 연다.
+// 둘을 나눠 수집기가 꺼져 있어도 저장된 글은 조회할 수 있다.
 
 export interface ApiDeps {
   db: Db;
-  /** 수집기 상태 (GET /status, 6단계 판단 2). */
-  getStatus: () => CollectorStatus;
 }
 
-/** Express 앱. 테스트에서 서버를 띄우지 않고 쓰기 위해 따로 뺐다. */
+/** 조회 API 앱. 테스트에서 서버를 띄우지 않고 쓰기 위해 따로 뺐다. */
 export function createApp(deps: ApiDeps): Express {
   const app = express();
   app.use(postsRouter(deps.db));
+  return withFallbackHandlers(app);
+}
+
+/** 수집기 상태 앱 (GET /status, 6단계 판단 2). */
+export function createStatusApp(getStatus: () => CollectorStatus): Express {
+  const app = express();
   app.get("/status", (_req, res) => {
-    res.json(deps.getStatus());
+    res.json(getStatus());
   });
+  return withFallbackHandlers(app);
+}
+
+/** 없는 경로(JSON 404)와 처리하지 못한 오류 처리기를 붙인다. */
+function withFallbackHandlers(app: Express): Express {
   // 없는 경로도 JSON으로 답한다 (Express 기본은 HTML).
   app.use((_req, res) => {
     res.status(404).json({ error: "없는 경로" });
@@ -41,17 +53,23 @@ export function createApp(deps: ApiDeps): Express {
   return app;
 }
 
-export function startApi(port: number, deps: ApiDeps): Promise<Server> {
-  const app = createApp(deps);
-
+function listen(app: Express, port: number, label: string): Promise<Server> {
   return new Promise((resolve, reject) => {
     const server = app.listen(port, (error?: Error) => {
       if (error) {
         reject(error);
         return;
       }
-      console.log(`[api] ${port} 포트에서 시작`);
+      console.log(`[${label}] ${port} 포트에서 시작`);
       resolve(server);
     });
   });
+}
+
+export function startApi(port: number, deps: ApiDeps): Promise<Server> {
+  return listen(createApp(deps), port, "api");
+}
+
+export function startStatusServer(port: number, getStatus: () => CollectorStatus): Promise<Server> {
+  return listen(createStatusApp(getStatus), port, "status");
 }
