@@ -1,0 +1,109 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { ApiError, getPost, type Post } from "./api";
+import type { Selection } from "./App";
+import { Badge } from "./Badge";
+import { STATUS_BADGE, TYPE_BADGE, errorText, formatTime, postText } from "./format";
+
+interface Props {
+  selection: Selection | null;
+  onDidClick: (did: string) => void;
+}
+
+/** 상세 탭: 목록에서 고른 글을 GET /posts?uri= 로 다시 읽어 보여 준다 (목록을 읽은 뒤 바뀌었을 수 있으므로). */
+export function PostDetail({ selection, onDidClick }: Props) {
+  const [post, setPost] = useState<Post | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!selection) return;
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
+    setPost(null);
+    getPost(selection.uri, controller.signal)
+      .then(setPost)
+      .catch((e) => {
+        if (controller.signal.aborted) return;
+        setError(e instanceof ApiError && e.status === 404 ? "없는 글입니다" : errorText(e));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [selection]);
+
+  if (!selection) return <p className="py-10 text-center text-sm text-zinc-500">목록에서 글을 고르세요</p>;
+  if (loading) return <p className="py-10 text-center text-sm text-zinc-500">불러오는 중</p>;
+  if (error)
+    return (
+      <div className="space-y-2">
+        <p className="font-mono text-xs break-all text-zinc-500">{selection.uri}</p>
+        <p className="rounded bg-rose-50 px-3 py-2 text-sm text-rose-800">오류: {error}</p>
+      </div>
+    );
+  if (!post) return null;
+
+  const text = postText(post.record);
+  const langs = Array.isArray(post.record.langs) ? post.record.langs.join(", ") : null;
+
+  return (
+    <article className="space-y-4">
+      {post.status !== "existing" && (
+        <p className="rounded bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          {post.status === "delete" ? "삭제된 글입니다." : "작성자 계정이 삭제된 글입니다."} 아래는 마지막으로 받은 내용입니다.
+        </p>
+      )}
+
+      <div className="rounded border border-zinc-200 bg-white p-4">
+        <dl className="grid grid-cols-[8rem_1fr] gap-x-4 gap-y-2 text-sm">
+          <Row label="uri">
+            <span className="font-mono text-xs break-all">{post.uri}</span>
+          </Row>
+          <Row label="작성자">
+            <button
+              type="button"
+              title="이 작성자의 글만 보기"
+              onClick={() => onDidClick(post.did)}
+              className="font-mono text-xs break-all text-sky-700 hover:underline"
+            >
+              {post.did}
+            </button>
+          </Row>
+          <Row label="status / type">
+            <span className="flex gap-2">
+              <Badge className={STATUS_BADGE[post.status]}>{post.status}</Badge>
+              <Badge className={TYPE_BADGE[post.type]}>{post.type}</Badge>
+            </span>
+          </Row>
+          <Row label="작성 시각">{formatTime(post.created_at)}</Row>
+          <Row label="수정 시각">{post.updated_at ? formatTime(post.updated_at) : <span className="text-zinc-500">수정 없음</span>}</Row>
+          {langs && <Row label="언어">{langs}</Row>}
+        </dl>
+      </div>
+
+      <div className="rounded border border-zinc-200 bg-white p-4">
+        <h2 className="mb-2 text-xs font-medium text-zinc-500">본문</h2>
+        {text ? (
+          <p className="text-base break-words whitespace-pre-wrap">{text}</p>
+        ) : (
+          <p className="text-sm text-zinc-500">(본문 없음)</p>
+        )}
+      </div>
+
+      <div className="rounded border border-zinc-200 bg-white p-4">
+        <h2 className="mb-2 text-xs font-medium text-zinc-500">record 전체</h2>
+        <pre className="overflow-x-auto rounded bg-zinc-50 p-3 text-xs">{JSON.stringify(post.record, null, 2)}</pre>
+      </div>
+    </article>
+  );
+}
+
+function Row({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <>
+      <dt className="text-zinc-500">{label}</dt>
+      <dd>{children}</dd>
+    </>
+  );
+}

@@ -63,14 +63,16 @@ async function request<T>(path: string, signal?: AbortSignal): Promise<T> {
   }
   if (!res.ok) {
     // 백엔드 오류 본문은 {"error": "..."} (API 설계서 4장). 프록시 오류 등으로 JSON이 아니면 상태 코드만 쓴다.
-    let message = `HTTP ${res.status}`;
+    let message: string | null = null;
     try {
       const body = (await res.json()) as { error?: unknown };
       if (typeof body.error === "string") message = body.error;
     } catch {
       // JSON이 아님
     }
-    throw new ApiError(res.status, message);
+    // 백엔드가 꺼져 있으면 Vite 프록시가 본문 없이 502·504 등을 돌려준다. 연결 실패로 다룬다.
+    if (message === null && res.status >= 502 && res.status <= 504) throw new ApiError(0, "백엔드에 연결할 수 없습니다");
+    throw new ApiError(res.status, message ?? `HTTP ${res.status}`);
   }
   return (await res.json()) as T;
 }

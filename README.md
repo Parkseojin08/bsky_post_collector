@@ -13,6 +13,7 @@ Bluesky 게시글(`app.bsky.feed.post`) 이벤트를 Jetstream v2로 받아 Post
 | ORM | Drizzle ORM 1.0.0-rc.6, drizzle-kit 1.0.0-rc.6 |
 | DB 드라이버 | postgres.js |
 | Jetstream | Jetstream v2, 공식 SDK `@bsky/jetstream` |
+| 프론트엔드 | Vite, React, TypeScript, Tailwind CSS |
 
 ## 구조
 
@@ -88,9 +89,9 @@ bun run recover --after-seq <seq>
 - 아카이브 처음부터 받으려면 `--after-seq 0`을 줍니다. 아카이브는 2026-10-02부터 있어 양이 매우 많습니다.
 - 복구 도중 멈췄으면 `recover`가 아니라 `bun run start`로 다시 시작합니다 (posts가 비어 있지 않아 recover는 거부되고, start는 이어서 받습니다).
 
-### 6. 프론트엔드 (개발 중)
+### 6. 프론트엔드
 
-`frontend/`는 Vite + React + TS입니다. 백엔드(`bun run start`)를 켠 상태에서 실행합니다.
+`frontend/`는 Vite + React + TS, 스타일은 Tailwind CSS입니다. 백엔드(`bun run start`)를 켠 상태에서 실행합니다.
 
 ```sh
 cd frontend
@@ -100,6 +101,14 @@ bun run dev
 
 - 개발 서버 포트는 `backend/.env`의 `PORT_FRONTEND`, `/api/*` 요청은 백엔드(`PORT_BACKEND`)로 넘깁니다.
 - `bun run build`로 타입 검사와 빌드를 합니다 (`dist/`는 커밋하지 않음).
+
+화면은 탭 3개입니다. 백엔드 API는 기존 `GET /posts`, `GET /posts?uri=`, `GET /status`만 씁니다.
+
+| 탭 | 내용 |
+| --- | --- |
+| 목록 | did·status·type 필터, 최신순 표, '더 보기'로 다음 페이지. 작성자 did를 누르면 그 작성자 글만 봅니다. 목록은 '새로고침'을 눌렀을 때만 다시 읽습니다. |
+| 상세 | 목록에서 고른 글을 다시 읽어 본문, 시각, status·type, record 전체를 보여 줍니다. |
+| 상태 | 수집기 상태(수집 중/멈춤, 단계, 멈춘 이유, 마지막 seq·처리 시각). 5초마다 다시 읽고, 요약은 머리글에도 보입니다. |
 
 ### 7. 타입 검사와 테스트
 
@@ -133,10 +142,17 @@ backend/                 # 따로 설치·실행
 │     └─ posts.ts        # GET /posts
 └─ tests/                # 테스트 (T-01~T-16), fixtures
 frontend/                # Vite + React + TS, 따로 설치·실행
-├─ vite.config.ts        # 개발 서버 포트, /api 프록시
+├─ vite.config.ts        # 개발 서버 포트, /api 프록시, Tailwind
 └─ src/
-   ├─ main.tsx           # 진입점 (지금은 API 연결 확인 화면)
-   └─ api.ts             # 조회 API 클라이언트
+   ├─ main.tsx           # 진입점
+   ├─ index.css          # Tailwind
+   ├─ api.ts             # 조회 API 클라이언트
+   ├─ App.tsx            # 탭, 상태 5초 갱신
+   ├─ PostList.tsx       # 목록 탭
+   ├─ PostDetail.tsx     # 상세 탭
+   ├─ StatusView.tsx     # 상태 탭
+   ├─ Badge.tsx          # 배지
+   └─ format.ts          # 시각·문구 도우미
 ```
 
 ## 진행 상황
