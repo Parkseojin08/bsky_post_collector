@@ -478,6 +478,79 @@ describe("6단계 조회 API", () => {
     });
   });
 
+  // 검색 탭 결정 (CLAUDE.md): q는 record.text와 record.embed.external.title의 부분 일치, 대소문자 무시,
+  // %·_·\는 글자 그대로, 1~100자(앞뒤 공백 제외), 비면 400, NUL이면 빈 목록, 다른 필터·cursor와 함께.
+  test("추가 검색 q: 본문·링크 카드 제목 부분 일치, 특수 문자 그대로, 필터·cursor와 함께, 잘못된 값 400", async () => {
+    const did = "did:plc:test6xq";
+    const base = { ...FIXTURE.payload.record };
+    const rows: { rkey: string; createdAt: string; status?: "existing" | "delete"; record: Record<string, unknown> }[] = [
+      { rkey: "q1", createdAt: "2026-12-07T09:00:01.000Z", record: { ...base, text: "Zqx6 Tennis highlights" } },
+      { rkey: "q2", createdAt: "2026-12-07T09:00:02.000Z", record: { ...base, text: "오늘 zqx6 테니스 경기" } },
+      {
+        rkey: "q3",
+        createdAt: "2026-12-07T09:00:03.000Z",
+        record: { ...base, text: "링크만", embed: { $type: "app.bsky.embed.external", external: { uri: "https://example.com", title: "ZQX6 news title", description: "" } } },
+      },
+      { rkey: "q4", createdAt: "2026-12-07T09:00:04.000Z", status: "delete", record: { ...base, text: "zqx6 삭제된 글" } },
+      { rkey: "q5", createdAt: "2026-12-07T09:00:05.000Z", record: { ...base, text: "100%_zqx6 할인" } },
+      { rkey: "q6", createdAt: "2026-12-07T09:00:06.000Z", record: { ...base, text: "관계없는 글" } },
+    ];
+    const res = await inRollback(async (tx) => {
+      for (const r of rows) {
+        await tx.insert(posts).values({
+          uri: postUri(did, r.rkey),
+          did,
+          record: r.record,
+          createdAt: sql`${r.createdAt}::timestamptz` as unknown as Date,
+          seq: 700,
+          type: "create",
+          status: r.status ?? "existing",
+        });
+      }
+      return withApi(tx, async (api) => {
+        const uris = async (query: string) => {
+          const r = await api.get(`/posts?did=${encodeURIComponent(did)}&${query}`);
+          return { status: r.status, uris: r.status === 200 ? (r.body.posts as { uri: string }[]).map((p) => p.uri) : r.body };
+        };
+        return {
+          plain: await uris(`q=${encodeURIComponent("zqx6")}`),
+          korean: await uris(`q=${encodeURIComponent("테니스")}`),
+          title: await uris(`q=${encodeURIComponent("news title")}`),
+          existing: await uris(`q=zqx6&status=existing`),
+          percent: await uris(`q=${encodeURIComponent("100%_")}`),
+          percentOnly: await uris(`q=${encodeURIComponent("%")}`),
+          underscore: await uris(`q=${encodeURIComponent("_")}`),
+          trimmed: await uris(`q=${encodeURIComponent("  ZQX6  ")}`),
+          pages: (await pageAll(api, `did=${encodeURIComponent(did)}&q=zqx6`, 2)).map((p) => p.uris.length),
+          noDid: (await api.get(`/posts?q=${encodeURIComponent("100%_zqx6")}`)).body.posts.map((p: { uri: string }) => p.uri),
+          empty: await uris("q="),
+          spaces: await uris(`q=${encodeURIComponent("   ")}`),
+          tooLong: await uris(`q=${"a".repeat(101)}`),
+          max: await uris(`q=${"a".repeat(100)}`),
+          dup: await uris("q=a&q=b"),
+          nul: await uris("q=zqx6%00"),
+        };
+      });
+    });
+    const u = (rkey: string) => postUri(did, rkey);
+    expect(res.plain).toEqual({ status: 200, uris: [u("q5"), u("q4"), u("q3"), u("q2"), u("q1")] });
+    expect(res.korean).toEqual({ status: 200, uris: [u("q2")] });
+    expect(res.title).toEqual({ status: 200, uris: [u("q3")] });
+    expect(res.existing).toEqual({ status: 200, uris: [u("q5"), u("q3"), u("q2"), u("q1")] });
+    expect(res.percent).toEqual({ status: 200, uris: [u("q5")] });
+    expect(res.percentOnly).toEqual({ status: 200, uris: [u("q5")] });
+    expect(res.underscore).toEqual({ status: 200, uris: [u("q5")] });
+    expect(res.trimmed.uris).toHaveLength(5);
+    expect(res.pages).toEqual([2, 2, 1]);
+    expect(res.noDid).toEqual([u("q5")]);
+    expect(res.empty).toEqual({ status: 400, uris: { error: "q 값이 잘못됨" } });
+    expect(res.spaces).toEqual({ status: 400, uris: { error: "q 값이 잘못됨" } });
+    expect(res.tooLong).toEqual({ status: 400, uris: { error: "q 값이 잘못됨" } });
+    expect(res.max).toEqual({ status: 200, uris: [] });
+    expect(res.dup.status).toBe(400);
+    expect(res.nul).toEqual({ status: 200, uris: [] });
+  });
+
   test("추가 실행 분리: 조회 API에는 /status가 없고, 수집기 상태 서버에는 /posts가 없다 (둘 다 JSON 404)", async () => {
     const res = await inRollback(async (tx) => ({
       apiStatus: await withApi(tx, (api) => api.get("/status")),

@@ -36,6 +36,8 @@ export interface PostFilter {
   did?: string;
   status?: PostStatus;
   type?: PostType;
+  /** 검색어. 본문과 링크 카드 제목의 부분 일치 (1~100자) */
+  q?: string;
   /** 1~100, 없으면 백엔드 기본 50 */
   limit?: number;
 }
@@ -84,6 +86,7 @@ export function getPosts(filter: PostFilter = {}, cursor?: string | null, signal
   if (filter.did) params.set("did", filter.did);
   if (filter.status) params.set("status", filter.status);
   if (filter.type) params.set("type", filter.type);
+  if (filter.q) params.set("q", filter.q);
   if (filter.limit !== undefined) params.set("limit", String(filter.limit));
   if (cursor) params.set("cursor", cursor);
   const query = params.toString();

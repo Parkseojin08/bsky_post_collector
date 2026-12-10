@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ApiError, getPost, type Post } from "./api";
 import type { Selection } from "./App";
 import { Badge } from "./Badge";
+import { contentWarning, linkCard, postImages, safeHref, type LinkCard, type PostImage } from "./embed";
 import { STATUS_BADGE, TYPE_BADGE, errorText, formatTime, postText } from "./format";
 
 interface Props {
@@ -46,6 +47,9 @@ export function PostDetail({ selection, onDidClick }: Props) {
 
   const text = postText(post.record);
   const langs = Array.isArray(post.record.langs) ? post.record.langs.join(", ") : null;
+  const images = postImages(post.did, post.record);
+  const card = linkCard(post.did, post.record);
+  const warning = contentWarning(post.record);
 
   return (
     <article className="space-y-4">
@@ -91,11 +95,84 @@ export function PostDetail({ selection, onDidClick }: Props) {
         )}
       </div>
 
+      {images.length > 0 && <Images key={post.uri} images={images} warning={warning} />}
+      {card && <Card card={card} />}
+
       <div className="rounded border border-zinc-200 bg-white p-4">
         <h2 className="mb-2 text-xs font-medium text-zinc-500">record 전체</h2>
         <pre className="overflow-x-auto rounded bg-zinc-50 p-3 text-xs">{JSON.stringify(post.record, null, 2)}</pre>
       </div>
     </article>
+  );
+}
+
+/** 사진. 누르면 원본 크기를 새 탭에서 연다. 이미지는 Bluesky CDN에서 받는다. */
+function Images({ images, warning }: { images: PostImage[]; warning: string | null }) {
+  // 작성자가 성인물·잔인함 라벨을 붙였으면 처음에는 가리고, 눌러야 보여 준다.
+  const [revealed, setRevealed] = useState(false);
+  if (warning && !revealed) {
+    return (
+      <div className="rounded border border-zinc-200 bg-white p-4">
+        <h2 className="mb-2 text-xs font-medium text-zinc-500">사진 {images.length}장</h2>
+        <div className="flex flex-col items-center gap-2 rounded bg-zinc-100 px-4 py-10 text-sm text-zinc-700">
+          <p>작성자가 "{warning}" 라벨을 붙인 사진입니다.</p>
+          <button type="button" onClick={() => setRevealed(true)} className="rounded border border-zinc-300 bg-white px-3 py-1.5 hover:bg-zinc-50">
+            사진 보기
+          </button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="rounded border border-zinc-200 bg-white p-4">
+      <h2 className="mb-2 text-xs font-medium text-zinc-500">사진 {images.length}장</h2>
+      <div className={`grid gap-2 ${images.length > 1 ? "grid-cols-2" : "grid-cols-1"}`}>
+        {images.map((img) => (
+          <figure key={img.full} className="space-y-1">
+            <a href={img.full} target="_blank" rel="noreferrer noopener">
+              <img
+                src={img.full}
+                alt={img.alt}
+                loading="lazy"
+                referrerPolicy="no-referrer"
+                style={img.ratio ? { aspectRatio: img.ratio } : undefined}
+                className="max-h-[32rem] w-full rounded bg-zinc-100 object-contain"
+              />
+            </a>
+            {img.alt && <figcaption className="text-xs text-zinc-500">{img.alt}</figcaption>}
+          </figure>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** 링크 카드 (embed.external). http(s) 주소만 링크로 연다. */
+function Card({ card }: { card: LinkCard }) {
+  const href = safeHref(card.uri);
+  const body = (
+    <div className="flex gap-3">
+      {card.thumb && (
+        <img src={card.thumb} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-20 w-32 shrink-0 rounded bg-zinc-100 object-cover" />
+      )}
+      <div className="min-w-0 space-y-1">
+        <p className="font-medium break-words">{card.title || card.uri}</p>
+        {card.description && <p className="line-clamp-2 text-sm text-zinc-600">{card.description}</p>}
+        <p className="truncate text-xs text-zinc-500">{card.uri}</p>
+      </div>
+    </div>
+  );
+  return (
+    <div className="rounded border border-zinc-200 bg-white p-4">
+      <h2 className="mb-2 text-xs font-medium text-zinc-500">링크</h2>
+      {href ? (
+        <a href={href} target="_blank" rel="noreferrer noopener" className="block rounded hover:bg-zinc-50">
+          {body}
+        </a>
+      ) : (
+        body
+      )}
+    </div>
   );
 }
 

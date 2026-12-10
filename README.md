@@ -107,12 +107,13 @@ bun run dev
 - 개발 서버 포트는 `backend/.env`의 `PORT_FRONTEND`, `/api/status`는 수집기(`PORT_COLLECTOR`), 그 밖의 `/api/*` 요청은 조회 API(`PORT_BACKEND`)로 넘깁니다.
 - `bun run build`로 타입 검사와 빌드를 합니다 (`dist/`는 커밋하지 않음).
 
-화면은 탭 3개입니다. 백엔드 API는 기존 `GET /posts`, `GET /posts?uri=`, `GET /status`만 씁니다.
+화면은 탭 4개입니다. 백엔드 API는 `GET /posts`(검색어 `q` 포함), `GET /posts?uri=`, `GET /status`를 씁니다.
 
 | 탭 | 내용 |
 | --- | --- |
 | 목록 | did·status·type 필터, 최신순 표, '더 보기'로 다음 페이지. 작성자 did를 누르면 그 작성자 글만 봅니다. 목록은 '새로고침'을 눌렀을 때만 다시 읽습니다. |
-| 상세 | 목록에서 고른 글을 다시 읽어 본문, 시각, status·type, record 전체를 보여 줍니다. |
+| 검색 | 검색어로 본문과 링크 카드 제목을 찾아(부분 일치, 삭제된 글 제외) 카드로 보여 줍니다. 사진이 있으면 작은 그림이 붙습니다. |
+| 상세 | 목록·검색에서 고른 글을 다시 읽어 본문, 시각, status·type, 사진, 링크 카드, record 전체를 보여 줍니다. 사진은 Bluesky 이미지 서버(cdn.bsky.app)에서 받고, 작성자가 성인물·잔인함 라벨을 붙인 사진은 눌러야 보입니다. |
 | 상태 | 수집기 상태(수집 중/멈춤, 단계, 멈춘 이유, 마지막 seq·처리 시각). 5초마다 다시 읽고, 요약은 머리글에도 보입니다. |
 
 ### 7. 타입 검사와 테스트
@@ -154,8 +155,10 @@ frontend/                # Vite + React + TS, 따로 설치·실행
    ├─ api.ts             # 조회 API 클라이언트
    ├─ App.tsx            # 탭, 상태 5초 갱신
    ├─ PostList.tsx       # 목록 탭
-   ├─ PostDetail.tsx     # 상세 탭
+   ├─ SearchView.tsx     # 검색 탭
+   ├─ PostDetail.tsx     # 상세 탭 (사진, 링크 카드)
    ├─ StatusView.tsx     # 상태 탭
+   ├─ embed.ts           # 사진·링크 카드·콘텐츠 라벨 (Bluesky CDN 주소)
    ├─ Badge.tsx          # 배지
    └─ format.ts          # 시각·문구 도우미
 ```

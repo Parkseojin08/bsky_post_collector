@@ -7,6 +7,8 @@ import { posts } from "../db/schema";
 // uri가 있으면 단건, 없으면 목록. 정렬은 created_at 최신순, 같으면 uri 순. seq는 응답에 넣지 않는다.
 // cursor (6단계 판단 1): {"c": created_at, "u": uri} JSON을 base64url로. created_at은 마이크로초까지 유지하려고
 // DB에서 문자열로 꺼내고, 다음 페이지 비교도 DB에서 한다 (JS Date는 밀리초로 잘린다).
+// q(검색어): record.text와 링크 카드 제목(record.embed.external.title)의 부분 일치 (ILIKE, 대소문자 무시).
+// 인덱스 없이 훑는다 (CLAUDE.md 검색 탭 결정). %·_·\는 글자 그대로 찾도록 이스케이프한다.
 // uri 비교와 정렬은 COLLATE "C"(바이트 순)로 한다. DB 기본 정렬 규칙(Korean_Korea.949)과 상관없이 정렬과 비교가 늘 같게.
 
 export type Db = Pick<typeof Database, "select">;
@@ -15,6 +17,7 @@ const LIMIT_DEFAULT = 50;
 const LIMIT_MAX = 100;
 const STATUSES = ["existing", "delete", "account_deleted"] as const;
 const TYPES = ["create", "update", "delete"] as const;
+const Q_MAX = 100;
 
 /** cursor의 created_at: DB가 돌려주는 UTC 마이크로초 문자열 형식 (to_char 아래와 같은 모양). */
 const CURSOR_TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
@@ -107,6 +110,11 @@ function hasNul(value: string): boolean {
   return value.includes("\u0000");
 }
 
+/** ILIKE 패턴의 특수 문자(\ % _)를 글자 그대로 찾도록 이스케이프하고 앞뒤에 %를 붙인다. */
+export function containsPattern(q: string): string {
+  return `%${q.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
+}
+
 async function getOne(db: Db, uri: string, res: Response): Promise<void> {
   if (hasNul(uri)) {
     res.status(404).json({ error: "게시글 없음" });
@@ -134,8 +142,11 @@ async function getList(db: Db, req: Request, res: Response): Promise<void> {
   const did = single(req, "did");
   const status = oneOf(req, "status", STATUSES);
   const type = oneOf(req, "type", TYPES);
-  // did는 검사 대상이 아니다 (설계서 4장). NUL이 든 did의 글은 있을 수 없으므로 빈 목록.
-  if (did !== undefined && hasNul(did)) {
+  const qText = single(req, "q");
+  const q = qText?.trim();
+  if (q !== undefined && (q.length === 0 || q.length > Q_MAX)) throw new BadRequest("q 값이 잘못됨");
+  // did는 검사 대상이 아니다 (설계서 4장). NUL이 든 did의 글은 있을 수 없으므로 빈 목록. q도 같다.
+  if ((did !== undefined && hasNul(did)) || (q !== undefined && hasNul(q))) {
     res.json({ posts: [], cursor: null });
     return;
   }
@@ -144,6 +155,11 @@ async function getList(db: Db, req: Request, res: Response): Promise<void> {
   if (did !== undefined) where.push(eq(posts.did, did));
   if (status !== undefined) where.push(eq(posts.status, status));
   if (type !== undefined) where.push(eq(posts.type, type));
+  if (q !== undefined) {
+    const pattern = containsPattern(q);
+    where.push(sql`(${posts.record}->>'text' ilike ${pattern}
+      or ${posts.record}->'embed'->'external'->>'title' ilike ${pattern})`);
+  }
   if (cursor) {
     // 정렬(created_at desc, uri asc)에서 cursor 행 다음부터. 시각 비교는 DB에서 (마이크로초 유지).
     // 앞의 created_at <= c는 뜻이 같은 범위 조건이다. OR만 있으면 인덱스 범위로 쓰이지 않아,

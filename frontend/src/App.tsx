@@ -4,15 +4,17 @@ import { Badge } from "./Badge";
 import { PHASE_SHORT, errorText } from "./format";
 import { PostDetail } from "./PostDetail";
 import { PostList } from "./PostList";
+import { SearchView } from "./SearchView";
 import { StatusView } from "./StatusView";
 
-// 탭 3개(목록/상세/상태). 세 화면은 늘 렌더하고 보이지 않는 탭만 숨겨, 탭을 오가도 목록의 필터·불러온 페이지가 남는다.
+// 탭 4개(목록/검색/상세/상태). 세 화면은 늘 렌더하고 보이지 않는 탭만 숨겨, 탭을 오가도 목록의 필터·불러온 페이지가 남는다.
 // 목록 필터와 선택한 글은 App이 가진다 (상세에서 did를 누르면 목록 필터를 바꾸기 때문).
 
-type Tab = "list" | "detail" | "status";
+type Tab = "list" | "search" | "detail" | "status";
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "list", label: "목록" },
+  { id: "search", label: "검색" },
   { id: "detail", label: "상세" },
   { id: "status", label: "상태" },
 ];
@@ -103,6 +105,9 @@ export function App() {
       <main className="mx-auto max-w-6xl px-4 py-4">
         <div hidden={tab !== "list"}>
           <PostList filter={filter} onFilterChange={setFilter} onSelect={selectPost} selectedUri={selection?.uri ?? null} />
+        </div>
+        <div hidden={tab !== "search"}>
+          <SearchView onSelect={selectPost} />
         </div>
         <div hidden={tab !== "detail"}>
           <PostDetail selection={selection} onDidClick={filterByDid} />
