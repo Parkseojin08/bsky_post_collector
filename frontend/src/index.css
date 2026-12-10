@@ -31,6 +31,53 @@
   --color-sky-800: #164da8;
 }
 
+/*
+ * 어두운 모드 (html에 dark 클래스). 같은 색표를 뒤집는다: 바탕·선은 어둡게, 글자는 밝게.
+ * white는 카드·머리글 바탕이라 어두운 면 색으로, zinc-900(글자·주요 버튼 바탕)은 밝게 바뀐다.
+ * 상태색(emerald·amber·rose)과 sky는 어두운 바탕에서 읽히도록 옅은 바탕은 어둡게, 글자는 밝게 바꾼다.
+ */
+:root.dark {
+  color-scheme: dark;
+  --color-white: #111a2b;
+
+  --color-zinc-50: #0a1120;
+  --color-zinc-100: #172136;
+  --color-zinc-200: #24304a;
+  --color-zinc-300: #33415e;
+  --color-zinc-400: #66748d;
+  --color-zinc-500: #93a0b6;
+  --color-zinc-600: #a9b5c8;
+  --color-zinc-700: #c4cedc;
+  --color-zinc-800: #dbe3ee;
+  --color-zinc-900: #edf2f8;
+  --color-zinc-950: #f6f9fc;
+
+  --color-sky-50: #12233f;
+  --color-sky-100: #17305a;
+  --color-sky-200: #21427a;
+  --color-sky-500: #4c8dff;
+  --color-sky-600: #5c9bff;
+  --color-sky-700: #79adff;
+  --color-sky-800: #9cc3ff;
+
+  --color-emerald-50: #0c2a20;
+  --color-emerald-100: #0f3527;
+  --color-emerald-300: #1f6b4f;
+  --color-emerald-700: #4ade80;
+  --color-emerald-800: #6ee7a8;
+
+  --color-amber-50: #2e2108;
+  --color-amber-100: #3a2a0a;
+  --color-amber-700: #f5b642;
+  --color-amber-800: #fcc55a;
+
+  --color-rose-50: #33121c;
+  --color-rose-100: #3f1623;
+  --color-rose-300: #7a2a3d;
+  --color-rose-700: #fb7185;
+  --color-rose-800: #fda4af;
+}
+
 @layer base {
   html {
     -webkit-text-size-adjust: 100%;
