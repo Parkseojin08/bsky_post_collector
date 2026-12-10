@@ -1,0 +1,98 @@
+// 조회 API 클라이언트 (docs/벡엔드 API 설계서). 요청은 /api/* 로 보내고, Vite 개발 서버가 백엔드로 넘긴다.
+// 응답 타입은 backend/src/api/posts.ts, backend/src/collector/index.ts(CollectorStatus)와 같다.
+
+export type PostType = "create" | "update" | "delete";
+export type PostStatus = "existing" | "delete" | "account_deleted";
+
+/** 게시글 항목 (API 설계서 3장). seq는 응답에 없다. 시각은 ISO 문자열. */
+export interface Post {
+  uri: string;
+  did: string;
+  /** 게시글 record 전체 (text, createdAt, langs, embed 등) */
+  record: Record<string, unknown>;
+  created_at: string;
+  updated_at: string | null;
+  type: PostType;
+  status: PostStatus;
+}
+
+export interface PostPage {
+  posts: Post[];
+  /** 다음 페이지 위치. 마지막 페이지면 null */
+  cursor: string | null;
+}
+
+/** 수집기 상태 (API 설계서 6장). */
+export interface CollectorStatus {
+  state: "running" | "stopped";
+  phase: "replay" | "live" | "reconnecting" | null;
+  stop_reason: "cursor_too_old" | "rejected" | "error" | null;
+  status_code: number | null;
+  last_seq: number | null;
+  last_event_at: string | null;
+}
+
+export interface PostFilter {
+  did?: string;
+  status?: PostStatus;
+  type?: PostType;
+  /** 1~100, 없으면 백엔드 기본 50 */
+  limit?: number;
+}
+
+/** API 오류. status는 HTTP 상태 코드 (400, 404, 500, 또는 연결 실패 시 0). message는 응답의 error 값. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+const BASE = "/api";
+
+async function request<T>(path: string, signal?: AbortSignal): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(BASE + path, { signal });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") throw error;
+    throw new ApiError(0, "백엔드에 연결할 수 없습니다");
+  }
+  if (!res.ok) {
+    // 백엔드 오류 본문은 {"error": "..."} (API 설계서 4장). 프록시 오류 등으로 JSON이 아니면 상태 코드만 쓴다.
+    let message = `HTTP ${res.status}`;
+    try {
+      const body = (await res.json()) as { error?: unknown };
+      if (typeof body.error === "string") message = body.error;
+    } catch {
+      // JSON이 아님
+    }
+    throw new ApiError(res.status, message);
+  }
+  return (await res.json()) as T;
+}
+
+/** 목록 조회. cursor는 이전 응답의 cursor (다음 페이지). */
+export function getPosts(filter: PostFilter = {}, cursor?: string | null, signal?: AbortSignal): Promise<PostPage> {
+  const params = new URLSearchParams();
+  if (filter.did) params.set("did", filter.did);
+  if (filter.status) params.set("status", filter.status);
+  if (filter.type) params.set("type", filter.type);
+  if (filter.limit !== undefined) params.set("limit", String(filter.limit));
+  if (cursor) params.set("cursor", cursor);
+  const query = params.toString();
+  return request<PostPage>(`/posts${query ? `?${query}` : ""}`, signal);
+}
+
+/** 단건 조회. 없으면 ApiError(404). */
+export function getPost(uri: string, signal?: AbortSignal): Promise<Post> {
+  return request<Post>(`/posts?uri=${encodeURIComponent(uri)}`, signal);
+}
+
+/** 수집기 상태. */
+export function getStatus(signal?: AbortSignal): Promise<CollectorStatus> {
+  return request<CollectorStatus>("/status", signal);
+}

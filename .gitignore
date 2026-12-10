@@ -11,3 +11,6 @@ skills-lock.json
 .agents/
 .codex/
 AGENTS.md
+
+# 프론트 빌드 결과
+dist/

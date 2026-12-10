@@ -47,7 +47,7 @@ bun install
 | `DATABASE_URL` | PostgreSQL 접속 주소 | 실행 시 |
 | `DATABASE_READ_URL` | 조회 API용 읽기 전용 접속 주소 (posts SELECT만) | 실행 시 |
 | `PORT_BACKEND` | 조회 API 포트 | 실행 시 |
-| `PORT_FRONTEND` | 화면 포트 (frontend 추가 예정, 지금은 쓰지 않음) | - |
+| `PORT_FRONTEND` | 프론트 개발 서버 포트 (frontend가 읽음) | 프론트 실행 시 |
 | `JETSTREAM_URL` | Jetstream v2 실시간 주소. 예: `wss://jetstream.us-east.bsky.network/xrpc/network.bsky.jetstream.subscribeEvents` | 실행 시 |
 | `JETSTREAM_API_KEY` | Replay용 API 키 (https://bsky.network/account 에서 발급) | 복구, 36시간 넘게 꺼져 있었을 때 |
 
@@ -88,7 +88,20 @@ bun run recover --after-seq <seq>
 - 아카이브 처음부터 받으려면 `--after-seq 0`을 줍니다. 아카이브는 2026-10-02부터 있어 양이 매우 많습니다.
 - 복구 도중 멈췄으면 `recover`가 아니라 `bun run start`로 다시 시작합니다 (posts가 비어 있지 않아 recover는 거부되고, start는 이어서 받습니다).
 
-### 6. 타입 검사와 테스트
+### 6. 프론트엔드 (개발 중)
+
+`frontend/`는 Vite + React + TS입니다. 백엔드(`bun run start`)를 켠 상태에서 실행합니다.
+
+```sh
+cd frontend
+bun install
+bun run dev
+```
+
+- 개발 서버 포트는 `backend/.env`의 `PORT_FRONTEND`, `/api/*` 요청은 백엔드(`PORT_BACKEND`)로 넘깁니다.
+- `bun run build`로 타입 검사와 빌드를 합니다 (`dist/`는 커밋하지 않음).
+
+### 7. 타입 검사와 테스트
 
 ```sh
 bun run typecheck
@@ -119,7 +132,11 @@ backend/                 # 따로 설치·실행
 │     ├─ index.ts        # 조회 API 서버, GET /status
 │     └─ posts.ts        # GET /posts
 └─ tests/                # 테스트 (T-01~T-16), fixtures
-frontend/                # (예정) Vite 프론트엔드, 따로 설치·실행
+frontend/                # Vite + React + TS, 따로 설치·실행
+├─ vite.config.ts        # 개발 서버 포트, /api 프록시
+└─ src/
+   ├─ main.tsx           # 진입점 (지금은 API 연결 확인 화면)
+   └─ api.ts             # 조회 API 클라이언트
 ```
 
 ## 진행 상황
