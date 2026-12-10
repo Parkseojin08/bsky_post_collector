@@ -42,17 +42,27 @@ bun install
 
 ### 2. 환경 변수
 
-`backend/.env.example`을 복사해 `backend/.env`를 만들고 값을 채웁니다.
+환경 변수 파일은 두 개입니다. 프론트와 백엔드가 같이 쓰는 포트는 루트 `.env`, 백엔드만 쓰는 비밀값은 `backend/.env`에 둡니다.
+각각 `.env.example`, `backend/.env.example`을 복사해 만들고 값을 채웁니다. 프론트는 루트 `.env`만 읽습니다.
+
+루트 `.env` (포트)
+
+| 키 | 내용 | 필요한 시점 |
+| --- | --- | --- |
+| `PORT_BACKEND` | 조회 API 포트 | 조회 API 실행 시, 프론트 실행 시 |
+| `PORT_COLLECTORS` | 수집기 상태(`GET /status`) 포트 목록, 쉼표로 나눔. 예: `3001,3002,3003` | 수집기 실행 시, 프론트 실행 시 |
+| `PORT_FRONTEND` | 프론트 개발 서버 포트 | 프론트 실행 시 |
+
+`backend/.env` (비밀값)
 
 | 키 | 내용 | 필요한 시점 |
 | --- | --- | --- |
 | `DATABASE_URL` | PostgreSQL 접속 주소 | 실행 시 |
 | `DATABASE_READ_URL` | 조회 API용 읽기 전용 접속 주소 (posts SELECT만) | 실행 시 |
-| `PORT_BACKEND` | 조회 API 포트 | 조회 API 실행 시 |
-| `PORT_COLLECTORS` | 수집기 상태(`GET /status`) 포트 목록, 쉼표로 나눔. 예: `3001,3002,3003` | 수집기 실행 시, 프론트 실행 시 |
-| `PORT_FRONTEND` | 프론트 개발 서버 포트 (frontend가 읽음) | 프론트 실행 시 |
 | `JETSTREAM_URL` | Jetstream v2 실시간 주소. 예: `wss://jetstream.us-east.bsky.network/xrpc/network.bsky.jetstream.subscribeEvents` | 실행 시 |
 | `JETSTREAM_API_KEY` | Replay용 API 키 (https://bsky.network/account 에서 발급) | 복구, 36시간 넘게 꺼져 있었을 때 |
+
+백엔드 명령(`collector`, `collectors`, `api`, `recover`)은 `backend/.env`와 루트 `.env`를 함께 읽습니다 (`--env-file`). 같은 키가 둘 다 있으면 루트 `.env`가 이깁니다.
 
 `jetstream1.*`, `jetstream2.*` 호스트의 `/subscribe`는 v1이라 이벤트 형식이 다릅니다. 숫자가 없는 `jetstream.*` 호스트를 씁니다.
 
@@ -110,7 +120,7 @@ bun install
 bun run dev
 ```
 
-- 개발 서버 포트는 `backend/.env`의 `PORT_FRONTEND`, `/api/collectors/{포트}/status`는 그 포트의 수집기(`PORT_COLLECTORS`), 그 밖의 `/api/*` 요청은 조회 API(`PORT_BACKEND`)로 넘깁니다.
+- 개발 서버 포트는 루트 `.env`의 `PORT_FRONTEND`, `/api/collectors/{포트}/status`는 그 포트의 수집기(`PORT_COLLECTORS`), 그 밖의 `/api/*` 요청은 조회 API(`PORT_BACKEND`)로 넘깁니다.
 - `bun run build`로 타입 검사와 빌드를 합니다 (`dist/`는 커밋하지 않음).
 
 화면은 탭 4개입니다. 백엔드 API는 `GET /posts`(검색어 `q` 포함), `GET /posts?uri=`, 수집기마다 `GET /status`를 씁니다.
@@ -134,8 +144,9 @@ bun run test
 ## 폴더 구조
 
 ```
+.env.example             # 루트 .env 예시 (포트, 프론트와 백엔드가 같이 씀)
 backend/                 # 따로 설치·실행
-├─ package.json, bun.lock, tsconfig.json, drizzle.config.ts, .env.example
+├─ package.json, bun.lock, tsconfig.json, drizzle.config.ts, .env.example (비밀값)
 ├─ src/
 │  ├─ index.ts           # 진입점: collector / api / recover 명령, 종료 처리
 │  ├─ db/

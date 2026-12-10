@@ -100,7 +100,7 @@ export function getPost(uri: string, signal?: AbortSignal): Promise<Post> {
 
 declare const __COLLECTOR_PORTS__: number[];
 
-/** 화면이 보는 수집기 포트 목록 (backend/.env PORT_COLLECTORS, vite.config.ts가 넣는다). */
+/** 화면이 보는 수집기 포트 목록 (루트 .env PORT_COLLECTORS, vite.config.ts가 넣는다). */
 export const COLLECTOR_PORTS: readonly number[] = __COLLECTOR_PORTS__;
 
 /** 수집기 하나의 상태. 수집기는 프로세스마다 자기 포트로 /status를 연다 (bun run collector --port N). 꺼져 있으면 ApiError(0). */

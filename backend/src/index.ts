@@ -6,6 +6,8 @@ import { collectorStatus, startCollector } from "./collector/index";
 import { startApi, startStatusServer } from "./api/index";
 
 // 수집기와 조회 API는 따로 실행한다 (수집기가 꺼져 있어도 저장된 글을 조회할 수 있게).
+// 환경 변수: backend/.env(DB 주소·API 키)와 루트 .env(포트)를 함께 읽는다 (package.json 스크립트의 --env-file).
+// 같은 키가 둘 다 있으면 뒤에 준 루트 .env가 이긴다. 셸에서 직접 준 값은 둘 다보다 앞선다.
 // - bun run collector [--port N]: 수집기. 수집기 상태(GET /status)를 N으로 연다. DB는 수집기 계정(DATABASE_URL).
 //   수집기를 여러 개 띄울 수 있다 (레이스 재현용). 화면은 .env PORT_COLLECTORS(쉼표로 나눈 포트 목록)의 수집기를 모두 본다.
 //   --port가 없으면 PORT_COLLECTORS의 첫 번째 포트를 쓴다.
@@ -100,7 +102,7 @@ async function runAllCollectors(): Promise<void> {
   if (ports.length === 0) throw new Error("PORT_COLLECTORS가 없습니다 (.env 확인, 예: 3001,3002,3003)");
   console.log(`[collectors] 수집기 ${ports.length}개 시작: ${ports.join(", ")}`);
   children = ports.map((port) => {
-    // 자식은 이 파일을 collector 모드로 실행한다. cwd는 backend/ (.env를 읽도록).
+    // 자식은 이 파일을 collector 모드로 실행한다. 환경 변수(두 .env에서 읽은 값 포함)는 부모 것을 물려받는다.
     const child = Bun.spawn([process.execPath, import.meta.path, "collector", "--port", String(port)], {
       cwd: join(import.meta.dir, ".."),
       stdout: "pipe",

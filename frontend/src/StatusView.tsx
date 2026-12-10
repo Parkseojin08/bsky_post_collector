@@ -46,7 +46,7 @@ export function StatusView({ collectors }: { collectors: CollectorSnapshot[] }) 
       </div>
 
       <div className="space-y-1 text-xs text-zinc-500">
-        <p>5초마다 다시 읽습니다. 화면은 backend/.env의 PORT_COLLECTORS에 적은 포트만 봅니다.</p>
+        <p>5초마다 다시 읽습니다. 화면은 루트 .env의 PORT_COLLECTORS에 적은 포트만 봅니다.</p>
         <p>
           수집기 켜기: <code className="font-mono">bun run collector --port 포트</code> (backend/에서, 수집기마다 다른 포트). 목록·검색·상세는
           수집기가 꺼져 있어도 조회 API만 켜져 있으면 볼 수 있습니다.

@@ -3,11 +3,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "collector": "bun run src/index.ts collector",
-    "collectors": "bun run src/index.ts collectors",
-    "api": "bun run src/index.ts api",
+    "collector": "bun --env-file=.env --env-file=../.env src/index.ts collector",
+    "collectors": "bun --env-file=.env --env-file=../.env src/index.ts collectors",
+    "api": "bun --env-file=.env --env-file=../.env src/index.ts api",
     "test": "bun test --isolate",
-    "recover": "bun run src/index.ts recover",
+    "recover": "bun --env-file=.env --env-file=../.env src/index.ts recover",
     "typecheck": "tsc -p ."
   },
   "dependencies": {
