@@ -3,7 +3,8 @@ import { ApiError, getPost, type Post } from "./api";
 import type { Selection } from "./App";
 import { Author } from "./Author";
 import { Badge } from "./Badge";
-import { contentWarning, linkCard, postImages, safeHref, type LinkCard, type PostImage } from "./embed";
+import { linkCard, postImages, safeHref, type LinkCard, type PostImage } from "./embed";
+import { usePostWarning } from "./moderation";
 import { STATUS_BADGE, TYPE_BADGE, errorText, formatTime, postText } from "./format";
 
 interface Props {
@@ -50,7 +51,6 @@ export function PostDetail({ selection, onDidClick }: Props) {
   const langs = Array.isArray(post.record.langs) ? post.record.langs.join(", ") : null;
   const images = postImages(post.did, post.record);
   const card = linkCard(post.did, post.record);
-  const warning = contentWarning(post.record);
 
   return (
     <article className="space-y-4">
@@ -97,7 +97,7 @@ export function PostDetail({ selection, onDidClick }: Props) {
         )}
       </div>
 
-      {images.length > 0 && <Images key={post.uri} images={images} warning={warning} />}
+      {images.length > 0 && <Images key={post.uri} uri={post.uri} record={post.record} images={images} />}
       {card && <Card card={card} />}
 
       <div className="rounded border border-zinc-200 bg-white p-4">
@@ -109,15 +109,25 @@ export function PostDetail({ selection, onDidClick }: Props) {
 }
 
 /** 사진. 누르면 원본 크기를 새 탭에서 연다. 이미지는 Bluesky CDN에서 받는다. */
-function Images({ images, warning }: { images: PostImage[]; warning: string | null }) {
-  // 작성자가 성인물·잔인함 라벨을 붙였으면 처음에는 가리고, 눌러야 보여 준다.
+function Images({ uri, record, images }: { uri: string; record: Record<string, unknown>; images: PostImage[] }) {
+  // 작성자나 Bluesky가 성인물·잔인함 라벨을 붙였으면 처음에는 가리고, 눌러야 보여 준다.
+  // Bluesky 라벨을 받는 동안에는 사진을 보여 주지 않는다.
+  const { loading, reason: warning } = usePostWarning(uri, record);
   const [revealed, setRevealed] = useState(false);
+  if (loading && !revealed) {
+    return (
+      <div className="rounded border border-zinc-200 bg-white p-4">
+        <h2 className="mb-2 text-xs font-medium text-zinc-500">사진 {images.length}장</h2>
+        <p className="rounded bg-zinc-100 px-4 py-10 text-center text-sm text-zinc-500">라벨 확인 중</p>
+      </div>
+    );
+  }
   if (warning && !revealed) {
     return (
       <div className="rounded border border-zinc-200 bg-white p-4">
         <h2 className="mb-2 text-xs font-medium text-zinc-500">사진 {images.length}장</h2>
         <div className="flex flex-col items-center gap-2 rounded bg-zinc-100 px-4 py-10 text-sm text-zinc-700">
-          <p>작성자가 "{warning}" 라벨을 붙인 사진입니다.</p>
+          <p>"{warning}" 라벨이 붙은 사진입니다.</p>
           <button type="button" onClick={() => setRevealed(true)} className="rounded border border-zinc-300 bg-white px-3 py-1.5 hover:bg-zinc-50">
             사진 보기
           </button>

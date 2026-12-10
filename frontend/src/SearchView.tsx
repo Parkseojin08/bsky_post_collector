@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { getPosts, type Post, type PostFilter } from "./api";
 import { Author } from "./Author";
-import { contentWarning, linkCard, postImages } from "./embed";
+import { linkCard, postImages } from "./embed";
 import { errorText, formatTime, postText } from "./format";
+import { usePostWarning } from "./moderation";
 
 const Q_MAX = 100;
 
@@ -286,8 +287,10 @@ function PostCard({ post, onSelect }: { post: Post; onSelect: (uri: string) => v
   const images = postImages(post.did, post.record);
   const card = linkCard(post.did, post.record);
   const thumb = images[0]?.thumb ?? card?.thumb ?? null;
-  // 작성자가 성인물·잔인함 라벨을 붙인 글은 작은 그림을 흐리게 한다 (상세에서 눌러야 보인다)
-  const warning = contentWarning(post.record);
+  // 작성자나 Bluesky가 성인물·잔인함 라벨을 붙인 글은 작은 그림을 흐리게 한다 (상세에서 눌러야 보인다).
+  // Bluesky 라벨을 받는 동안에도 흐리게 둔다 (잠깐이라도 그대로 보이지 않게).
+  const { loading: labelsLoading, reason: warning } = usePostWarning(post.uri, post.record);
+  const blurred = labelsLoading || warning !== null;
 
   return (
     <button
@@ -312,7 +315,7 @@ function PostCard({ post, onSelect }: { post: Post; onSelect: (uri: string) => v
           loading="lazy"
           referrerPolicy="no-referrer"
           onError={(e) => (e.currentTarget.style.display = "none")}
-          className={`h-24 w-24 shrink-0 rounded bg-zinc-100 object-cover ${warning ? "blur-xl" : ""}`}
+          className={`h-24 w-24 shrink-0 rounded bg-zinc-100 object-cover ${blurred ? "blur-xl" : ""}`}
         />
       )}
     </button>
