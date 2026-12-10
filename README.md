@@ -24,35 +24,38 @@ Jetstream v2 (WebSocket) ──> 수집기 ──> PostgreSQL ──> 조회 API
 
 - 수집기: 게시글 commit 이벤트(create / update / delete)와 account 이벤트를 받습니다.
 - 게시글 행은 지우지 않고 `status`(existing / delete / account_deleted)로 상태를 남깁니다.
-- 처리할 수 없는 이벤트는 `errors` 테이블에 받은 원문과 이유를 남기고 넘어갑니다.
+- 형식이 깨진 이벤트와 저장 실패는 `errors` 테이블에 받은 원문과 이유를 남깁니다. 행 상태와 순서가 안 맞거나 다시 받은 이벤트는 넘기고 1분마다 요약 로그를 남깁니다.
 - 재시작 지점은 `posts`의 가장 큰 `seq`입니다.
 
 ## 시작하기
 
+백엔드(수집기 + 조회 API)는 `backend/`에 있습니다. 아래 명령은 모두 `backend/`에서 실행합니다.
+
 ### 1. 설치
 
 ```sh
+cd backend
 bun install
 ```
 
 ### 2. 환경 변수
 
-`.env.example`을 복사해 `.env`를 만들고 값을 채웁니다.
+`backend/.env.example`을 복사해 `backend/.env`를 만들고 값을 채웁니다.
 
 | 키 | 내용 | 필요한 시점 |
 | --- | --- | --- |
 | `DATABASE_URL` | PostgreSQL 접속 주소 | 실행 시 |
 | `DATABASE_READ_URL` | 조회 API용 읽기 전용 접속 주소 (posts SELECT만) | 실행 시 |
 | `PORT_BACKEND` | 조회 API 포트 | 실행 시 |
-| `PORT_FRONTEND` | 화면 포트 (현재 범위 밖, 쓰지 않음) | - |
+| `PORT_FRONTEND` | 화면 포트 (frontend 추가 예정, 지금은 쓰지 않음) | - |
 | `JETSTREAM_URL` | Jetstream v2 실시간 주소. 예: `wss://jetstream.us-east.bsky.network/xrpc/network.bsky.jetstream.subscribeEvents` | 실행 시 |
-| `JETSTREAM_API_KEY` | Replay용 API 키 (https://bsky.network/account 에서 발급) | Replay 구현 후 |
+| `JETSTREAM_API_KEY` | Replay용 API 키 (https://bsky.network/account 에서 발급) | 복구, 36시간 넘게 꺼져 있었을 때 |
 
 `jetstream1.*`, `jetstream2.*` 호스트의 `/subscribe`는 v1이라 이벤트 형식이 다릅니다. 숫자가 없는 `jetstream.*` 호스트를 씁니다.
 
 ### 3. DB 준비
 
-테이블, enum, 인덱스는 SQL로 직접 만듭니다. 구조는 `src/db/schema.ts`와 같아야 합니다.
+테이블, enum, 인덱스는 SQL로 직접 만듭니다. 구조는 `backend/src/db/schema.ts`와 같아야 합니다.
 접속 계정에는 `posts`, `errors`에 대한 SELECT, INSERT, UPDATE 권한이 필요합니다.
 
 `drizzle-kit generate`, `migrate`, `push`처럼 DB를 바꾸는 명령은 쓰지 않습니다.
@@ -85,31 +88,38 @@ bun run recover --after-seq <seq>
 - 아카이브 처음부터 받으려면 `--after-seq 0`을 줍니다. 아카이브는 2026-10-02부터 있어 양이 매우 많습니다.
 - 복구 도중 멈췄으면 `recover`가 아니라 `bun run start`로 다시 시작합니다 (posts가 비어 있지 않아 recover는 거부되고, start는 이어서 받습니다).
 
-### 6. 타입 검사
+### 6. 타입 검사와 테스트
 
 ```sh
-bunx tsc -p .
+bun run typecheck
+bun run test
 ```
+
+테스트는 실제 DB(`DATABASE_URL`)를 쓰되 트랜잭션 안에서 실행하고 롤백합니다.
 
 ## 폴더 구조
 
 ```
-src/
-├─ index.ts              # 진입점: DB 확인 → 조회 API 시작 → 수집기 시작, 종료 처리
-├─ db/
-│  ├─ client.ts          # DB 연결
-│  └─ schema.ts          # posts, errors, enum, 인덱스
-├─ collector/
-│  ├─ index.ts           # 수집기: 시작 지점, 재연결, Replay 전환, 상태(/status)
-│  ├─ jetstream.ts       # Jetstream v2 실시간 연결 (프레임 원문 확보)
-│  ├─ handle-event.ts    # 판단 순서
-│  ├─ validate.ts        # 형식 검사와 오류 기록
-│  ├─ commit.ts          # commit 처리
-│  ├─ account.ts         # account 처리
-│  └─ replay.ts          # 아카이브(Replay)에서 받기
-└─ api/
-   ├─ index.ts           # 조회 API 서버, GET /status
-   └─ posts.ts           # GET /posts
+backend/                 # 따로 설치·실행
+├─ package.json, bun.lock, tsconfig.json, drizzle.config.ts, .env.example
+├─ src/
+│  ├─ index.ts           # 진입점: DB 확인 → 조회 API 시작 → 수집기 시작, 종료 처리, recover 명령
+│  ├─ db/
+│  │  ├─ client.ts       # DB 연결 (수집기 계정, 조회 API 읽기 계정)
+│  │  └─ schema.ts       # posts, errors, enum, 인덱스
+│  ├─ collector/
+│  │  ├─ index.ts        # 수집기: 시작 지점, 재연결, Replay 전환, 상태(/status)
+│  │  ├─ jetstream.ts    # Jetstream v2 실시간 연결 (프레임 원문 확보)
+│  │  ├─ handle-event.ts # 판단 순서
+│  │  ├─ validate.ts     # 형식 검사와 오류 기록
+│  │  ├─ commit.ts       # commit 처리
+│  │  ├─ account.ts      # account 처리
+│  │  └─ replay.ts       # 아카이브(Replay)에서 받기
+│  └─ api/
+│     ├─ index.ts        # 조회 API 서버, GET /status
+│     └─ posts.ts        # GET /posts
+└─ tests/                # 테스트 (T-01~T-16), fixtures
+frontend/                # (예정) Vite 프론트엔드, 따로 설치·실행
 ```
 
 ## 진행 상황
