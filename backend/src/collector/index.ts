@@ -64,6 +64,21 @@ export interface BatchOptions {
 /** 수집기가 쓰는 묶음 설정: 200건 또는 100ms. */
 export const COLLECTOR_BATCH: BatchOptions = { size: 200, maxWaitMs: 100 };
 
+/**
+ * 뒤처지면 앞선 위치로 건너뛰기 (CLAUDE.md 건너뛰기 결정, A안).
+ * 실시간 연결 중 intervalMs마다 posts의 가장 큰 seq(= 가장 앞선 수집기가 처리한 곳)를 읽어,
+ * 내가 처리한 seq보다 maxGap 넘게 앞서 있으면 지금 연결을 끊고 그 seq부터 다시 연결한다.
+ * 건너뛴 구간은 앞선 수집기가 이미 처리했으므로 빠지는 데이터가 없다 (Jetstream 최신으로 건너뛰지 않는 이유).
+ * 수집기가 하나면 자기가 가장 앞서 있어 건너뛸 일이 없다.
+ */
+export interface CatchUpOptions {
+  maxGap: number;
+  intervalMs: number;
+}
+
+/** 수집기가 쓰는 건너뛰기 설정: seq 차이 50만, 30초마다 확인. */
+export const COLLECTOR_CATCH_UP: CatchUpOptions = { maxGap: 500_000, intervalMs: 30_000 };
+
 /** 묶음 안에서 DB 자체가 실패해 묶음 전체를 되돌릴 때 쓰는 신호. */
 class BatchAborted extends Error {}
 
@@ -332,6 +347,8 @@ export interface CollectorOptions {
   archive?: (options: ArchiveOptions) => Promise<number>;
   /** 묶음 처리 설정. 없으면 묶지 않는다 (startCollector는 COLLECTOR_BATCH를 넘긴다). */
   batch?: BatchOptions;
+  /** 뒤처지면 앞선 위치로 건너뛰기. 없으면 하지 않는다 (startCollector는 COLLECTOR_CATCH_UP을 넘긴다). */
+  catchUp?: CatchUpOptions;
 }
 
 /**
@@ -423,11 +440,40 @@ export async function runCollector(options: CollectorOptions): Promise<Collector
 
       let startSeq: number | undefined;
       const afterArchive = liveCursor !== undefined;
+      // 이 연결만 끊는 신호 (건너뛰기). 수집 중지(signal)도 그대로 따른다.
+      const connection = new AbortController();
+      const stopConnection = () => connection.abort();
+      signal?.addEventListener("abort", stopConnection, { once: true });
+      // 이 연결에서 마지막으로 넘겨받은 seq (없으면 시작 seq)
+      let lastSeq: number | undefined;
+      let jumpTo: number | undefined;
+      let checking = false;
+      const catchUp = options.catchUp;
+      const checkTimer = catchUp
+        ? setInterval(async () => {
+            if (checking || jumpTo !== undefined) return;
+            const mine = lastSeq ?? startSeq;
+            if (mine === undefined) return;
+            checking = true;
+            try {
+              const leader = await loadStartSeq(db);
+              if (leader !== undefined && leader - mine > catchUp.maxGap && jumpTo === undefined) {
+                jumpTo = leader;
+                console.warn(`[collector] 앞선 위치보다 seq ${leader - mine} 뒤처져 건너뜀 (seq ${mine} → ${leader})`);
+                connection.abort();
+              }
+            } catch (error) {
+              console.warn("[collector] 앞선 위치 확인 실패:", error instanceof Error ? error.message : error);
+            } finally {
+              checking = false;
+            }
+          }, catchUp.intervalMs)
+        : null;
       try {
         status?.phase("live");
         await runJetstream({
           url,
-          signal,
+          signal: connection.signal,
           transport: options.transport?.(liveConnection++),
           // 시작 지점: 연결할 때마다 posts의 가장 큰 seq를 다시 읽는다. SDK는 live()에서 save를 부르지 않는다.
           cursor: {
@@ -444,44 +490,57 @@ export async function runCollector(options: CollectorOptions): Promise<Collector
           onEvent: async (event, raw, receivedAt) => {
             received = true;
             await handlers.onEvent(event, raw, receivedAt);
+            lastSeq = event.seq;
             status?.processed(event.seq, new Date(), event.time);
           },
           onInfo: (info) => console.log("[collector] info:", info.name, info.message ?? ""),
           onReconnect: (error, n) => console.warn(`[collector] SDK 재연결 (${n}):`, String(error)),
         });
         if (signal?.aborted) return stopWith("aborted");
-        console.warn("[collector] 수집 루프가 끝남");
+        if (jumpTo === undefined) console.warn("[collector] 수집 루프가 끝남");
       } catch (error) {
         if (signal?.aborted) return stopWith("aborted");
-        const httpStatus = rejectionStatus(error);
-        // 5단계 판단 4: 4xx 거절은 다시 연결해도 같은 결과라 멈춘다 (7단계 전까지).
-        if (httpStatus === 400 && startSeq !== undefined) {
-          // 시작 seq가 서버 보존 범위(약 36시간)를 벗어남. 400 응답 본문은 SDK가 버려 CursorTooOld인지는 직접 볼 수 없다.
-          // seq 없이 연결했는데 400이면 보존 범위 문제일 수 없으므로 아래 "rejected"로 간다 (설정 오류 가능성).
-          // 아카이브를 받는 동안 36시간이 지나 실시간이 또 거절할 수 있다(큰 Replay). 그 아카이브가 앞으로 나아갔으면
-          // 그 지점부터 다시 받고, 나아가지 못했을 때만 멈춘다 (반복 방지, 7단계 Claude가 정함·사용자 위임).
-          if (options.apiKey && (!afterArchive || archiveProgressed)) {
-            // 7단계 판단 1: API 키가 있으면 멈추지 않고 그 seq 다음부터 아카이브에서 받은 뒤 실시간으로 넘어간다.
-            console.warn(`[collector] 연결 거절(HTTP 400): seq가 보존 범위를 벗어남 (시작 seq: ${startSeq}). 아카이브에서 받는다`);
-            replayFrom = startSeq;
-            continue;
+        if (jumpTo !== undefined) {
+          // 건너뛰려고 끊은 연결이 오류로 끝난 것. 아래에서 바로 다시 연결한다.
+        } else {
+          const httpStatus = rejectionStatus(error);
+          // 5단계 판단 4: 4xx 거절은 다시 연결해도 같은 결과라 멈춘다 (7단계 전까지).
+          if (httpStatus === 400 && startSeq !== undefined) {
+            // 시작 seq가 서버 보존 범위(약 36시간)를 벗어남. 400 응답 본문은 SDK가 버려 CursorTooOld인지는 직접 볼 수 없다.
+            // seq 없이 연결했는데 400이면 보존 범위 문제일 수 없으므로 아래 "rejected"로 간다 (설정 오류 가능성).
+            // 아카이브를 받는 동안 36시간이 지나 실시간이 또 거절할 수 있다(큰 Replay). 그 아카이브가 앞으로 나아갔으면
+            // 그 지점부터 다시 받고, 나아가지 못했을 때만 멈춘다 (반복 방지, 7단계 Claude가 정함·사용자 위임).
+            if (options.apiKey && (!afterArchive || archiveProgressed)) {
+              // 7단계 판단 1: API 키가 있으면 멈추지 않고 그 seq 다음부터 아카이브에서 받은 뒤 실시간으로 넘어간다.
+              console.warn(`[collector] 연결 거절(HTTP 400): seq가 보존 범위를 벗어남 (시작 seq: ${startSeq}). 아카이브에서 받는다`);
+              replayFrom = startSeq;
+              continue;
+            }
+            // API 키가 없거나, 아카이브가 나아가지 못했는데도 거절되면(반복 방지) 멈춘다.
+            console.error(
+              `[collector] 연결 거절(HTTP 400): seq가 보존 범위를 벗어남, Replay 필요 (시작 seq: ${startSeq}${
+                options.apiKey ? ", 아카이브를 받은 뒤에도 거절됨" : ", API 키 없음"
+              }). 수집을 멈춘다.`,
+            );
+            return stopWith("cursor_too_old", 400);
           }
-          // API 키가 없거나, 아카이브가 나아가지 못했는데도 거절되면(반복 방지) 멈춘다.
-          console.error(
-            `[collector] 연결 거절(HTTP 400): seq가 보존 범위를 벗어남, Replay 필요 (시작 seq: ${startSeq}${
-              options.apiKey ? ", 아카이브를 받은 뒤에도 거절됨" : ", API 키 없음"
-            }). 수집을 멈춘다.`,
-          );
-          return stopWith("cursor_too_old", 400);
+          if (httpStatus !== undefined && httpStatus >= 400 && httpStatus < 500) {
+            console.error(`[collector] 연결 거절(HTTP ${httpStatus}). 수집을 멈춘다.`, String(error));
+            return stopWith("rejected", httpStatus);
+          }
+          console.error(`[collector] 수집 루프 오류${httpStatus ? ` (HTTP ${httpStatus})` : ""}:`, error);
         }
-        if (httpStatus !== undefined && httpStatus >= 400 && httpStatus < 500) {
-          console.error(`[collector] 연결 거절(HTTP ${httpStatus}). 수집을 멈춘다.`, String(error));
-          return stopWith("rejected", httpStatus);
-        }
-        console.error(`[collector] 수집 루프 오류${httpStatus ? ` (HTTP ${httpStatus})` : ""}:`, error);
+      } finally {
+        if (checkTimer) clearInterval(checkTimer);
+        signal?.removeEventListener("abort", stopConnection);
       }
 
       await drain();
+      if (jumpTo !== undefined) {
+        // 건너뛰기: 남은 묶음을 처리했으니 기다리지 않고 바로 다시 연결한다 (시작 seq는 posts 최대 seq를 다시 읽음).
+        attempt = 0;
+        continue;
+      }
       if (received) attempt = 0;
       const wait = backoff(attempt++);
       console.warn(`[collector] ${wait / 1000}초 뒤 다시 연결`);
@@ -510,7 +569,7 @@ export function startCollector(signal?: AbortSignal, replayAfterSeq?: number): P
     throw new Error("복구에는 JETSTREAM_API_KEY가 필요합니다 (.env 확인)");
   }
   console.log(`[collector] 시작${apiKey ? "" : " (API 키 없음: 보존 범위를 벗어나면 Replay 없이 멈춘다)"}`);
-  return runCollector({ db: defaultDb, url, signal, status: collectorStatus, apiKey, replayAfterSeq, batch: COLLECTOR_BATCH })
+  return runCollector({ db: defaultDb, url, signal, status: collectorStatus, apiKey, replayAfterSeq, batch: COLLECTOR_BATCH, catchUp: COLLECTOR_CATCH_UP })
     .then((stop) => {
       if (stop === "aborted") console.log("[collector] 중지됨");
       else if (stop === "cursor_too_old") console.error("[collector] 수집 중지 (Replay 필요)");
