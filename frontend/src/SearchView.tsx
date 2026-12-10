@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { getPosts, type Post, type PostFilter } from "./api";
+import { useState, type FormEvent } from "react";
+import { type Post, type PostFilter } from "./api";
+import { Pager, usePagedPosts } from "./paging";
 import { Author } from "./Author";
 import { linkCard, postImages } from "./embed";
-import { errorText, postText, shortTime } from "./format";
+import { postText, shortTime } from "./format";
 import { usePostWarning } from "./moderation";
 
 const Q_MAX = 100;
@@ -106,54 +107,9 @@ export function SearchView({ onSelect }: { onSelect: (uri: string) => void }) {
   /** 마지막으로 검색한 검색어. null이면 아직 검색 전. */
   const [query, setQuery] = useState<string | null>(null);
   const [applied, setApplied] = useState<PostFilter | null>(null);
-  const [posts, setPosts] = useState<Post[]>([]);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState<"first" | "more" | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const moreRef = useRef<AbortController | null>(null);
-
-  // 조건이 바뀌면 첫 페이지부터 읽는다.
-  useEffect(() => {
-    if (applied === null) return;
-    moreRef.current?.abort();
-    const controller = new AbortController();
-    setLoading("first");
-    setError(null);
-    getPosts(applied, null, controller.signal)
-      .then((page) => {
-        setPosts(page.posts);
-        setCursor(page.cursor);
-      })
-      .catch((e) => {
-        if (controller.signal.aborted) return;
-        setPosts([]);
-        setCursor(null);
-        setError(errorText(e));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(null);
-      });
-    return () => controller.abort();
-  }, [applied]);
-
-  const loadMore = () => {
-    if (!cursor || loading || applied === null) return;
-    const controller = new AbortController();
-    moreRef.current = controller;
-    setLoading("more");
-    setError(null);
-    getPosts(applied, cursor, controller.signal)
-      .then((page) => {
-        setPosts((prev) => [...prev, ...page.posts]);
-        setCursor(page.cursor);
-      })
-      .catch((e) => {
-        if (!controller.signal.aborted) setError(errorText(e));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(null);
-      });
-  };
+  // 20개씩 번호로 넘긴다 (paging.tsx). 조건이 바뀌면(새 객체) 첫 페이지부터 다시 받는다.
+  const paged = usePagedPosts(applied);
+  const { posts, loading, error } = paged;
 
   const run = (q: string, f: Filters) => {
     if (!hasCondition(q, f) || badRange(f)) return;
@@ -279,20 +235,9 @@ export function SearchView({ onSelect }: { onSelect: (uri: string) => void }) {
         ))}
       </ul>
 
-      {posts.length > 0 && (
-        <div className="flex items-center justify-center gap-3 text-sm text-zinc-500">
-          <span>불러온 {posts.length}건{hideAdult && " (성인물은 숨김)"}</span>
-          {loading === "more" ? (
-            <span>불러오는 중</span>
-          ) : loading ? null : cursor ? (
-            <button type="button" onClick={loadMore} className="rounded-md border border-zinc-300 bg-white px-5 py-2 hover:bg-zinc-100 sm:py-1.5">
-              더 보기
-            </button>
-          ) : (
-            <span>마지막 결과</span>
-          )}
-        </div>
-      )}
+      {loading === "page" && <p className="text-center text-sm text-zinc-500">페이지 불러오는 중</p>}
+      {hideAdult && posts.length > 0 && <p className="text-center text-xs text-zinc-500">성인물은 숨긴 채로 보여 줍니다</p>}
+      <Pager paged={paged} />
     </section>
   );
 }

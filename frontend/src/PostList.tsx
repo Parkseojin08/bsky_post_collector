@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { getPosts, type Post, type PostFilter, type PostStatus, type PostType } from "./api";
+import { useEffect, useState, type FormEvent } from "react";
+import { type Post, type PostFilter, type PostStatus, type PostType } from "./api";
 import { Author } from "./Author";
 import { Badge } from "./Badge";
 import { resolveActor } from "./profiles";
+import { Pager, usePagedPosts } from "./paging";
 import { STATUS_BADGE, TYPE_BADGE, errorText, formatTime, postText, shortTime } from "./format";
 
 const STATUSES: PostStatus[] = ["existing", "delete", "account_deleted"];
@@ -32,56 +33,12 @@ export function PostList({ filter, onFilterChange, onSelect, selectedUri }: Prop
   // 휴대폰에서 조건 입력칸을 펼쳤는지 (PC에서는 늘 보인다)
   const [filtersOpen, setFiltersOpen] = useState(false);
 
-  const [posts, setPosts] = useState<Post[]>([]);
-  const [cursor, setCursor] = useState<string | null>(null);
-  // first: 첫 페이지(필터 적용·새로고침), more: 더 보기
-  const [loading, setLoading] = useState<"first" | "more" | null>(null);
-  const [loaded, setLoaded] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const moreRef = useRef<AbortController | null>(null);
-
-  // 첫 페이지. 필터 적용·새로고침 때 앞 요청(더 보기 포함)을 취소한다.
-  useEffect(() => {
-    moreRef.current?.abort();
-    const controller = new AbortController();
-    setLoading("first");
-    setError(null);
-    getPosts(filter, null, controller.signal)
-      .then((page) => {
-        setPosts(page.posts);
-        setCursor(page.cursor);
-        setLoaded(true);
-      })
-      .catch((e) => {
-        if (controller.signal.aborted) return;
-        setPosts([]);
-        setCursor(null);
-        setError(errorText(e));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(null);
-      });
-    return () => controller.abort();
-  }, [filter]);
-
-  const loadMore = () => {
-    if (!cursor || loading) return;
-    const controller = new AbortController();
-    moreRef.current = controller;
-    setLoading("more");
-    setError(null);
-    getPosts(filter, cursor, controller.signal)
-      .then((page) => {
-        setPosts((prev) => [...prev, ...page.posts]);
-        setCursor(page.cursor);
-      })
-      .catch((e) => {
-        if (!controller.signal.aborted) setError(errorText(e));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(null);
-      });
-  };
+  // 20개씩 번호로 넘긴다 (paging.tsx). filter가 새 객체면 첫 페이지부터 다시 받는다.
+  const paged = usePagedPosts(filter);
+  const { posts, loading, loaded } = paged;
+  // 작성자 핸들 확인 오류 (목록 읽기 오류는 paged.error)
+  const [resolveError, setResolveError] = useState<string | null>(null);
+  const error = resolveError ?? paged.error;
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -98,21 +55,22 @@ export function PostList({ filter, onFilterChange, onSelect, selectedUri }: Prop
     // 작성자 칩이 있으면 그 작성자를 유지한다. 입력이 있으면 DID나 핸들을 DID로 바꾼다.
     const text = authorInput.trim();
     if (filter.did || text === "") {
+      setResolveError(null);
       onFilterChange({ ...base, did: filter.did });
       return;
     }
     setResolving(true);
-    setError(null);
+    setResolveError(null);
     try {
       const did = await resolveActor(text);
       if (!did) {
-        setError(`"${text}" 계정을 찾을 수 없습니다 (DID 또는 @핸들로 입력)`);
+        setResolveError(`"${text}" 계정을 찾을 수 없습니다 (DID 또는 @핸들로 입력)`);
         return;
       }
       setAuthorInput("");
       onFilterChange({ ...base, did });
     } catch (err) {
-      setError(`핸들을 확인하지 못했습니다: ${errorText(err)}`);
+      setResolveError(`핸들을 확인하지 못했습니다: ${errorText(err)}`);
     } finally {
       setResolving(false);
     }
@@ -315,18 +273,8 @@ export function PostList({ filter, onFilterChange, onSelect, selectedUri }: Prop
         )}
       </div>
 
-      <div className="flex items-center justify-center gap-3 text-sm text-zinc-500">
-        <span>{posts.length}건</span>
-        {loading === "more" ? (
-          <span>불러오는 중</span>
-        ) : loading ? null : cursor ? (
-          <button type="button" onClick={loadMore} className="rounded-md border border-zinc-300 bg-white px-5 py-2 hover:bg-zinc-100 sm:py-1.5">
-            더 보기
-          </button>
-        ) : (
-          loaded && posts.length > 0 && <span>마지막 페이지</span>
-        )}
-      </div>
+      {loading === "page" && <p className="text-center text-sm text-zinc-500">페이지 불러오는 중</p>}
+      <Pager paged={paged} />
     </section>
   );
 }

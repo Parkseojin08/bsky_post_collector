@@ -147,7 +147,7 @@ const THEME_KEY = "postCollector.theme";
 
 /**
  * 밝은 화면 / 어두운 화면 토글. html의 dark 클래스를 바꾸고 선택을 브라우저에 기억한다.
- * 처음 테마는 index.html의 스크립트가 그리기 전에 정한다 (저장된 선택, 없으면 시스템 설정).
+ * 처음 테마는 index.html의 스크립트가 그리기 전에 정한다 (기본은 밝은 화면, 어두운 화면을 고른 적이 있으면 어둡게).
  */
 export function ThemeToggle() {
   const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"));

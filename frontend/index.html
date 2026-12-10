@@ -12,11 +12,11 @@
     <title>Post Collector</title>
     <script>
       // 화면을 그리기 전에 테마를 정해 흰 화면이 번쩍이지 않게 한다.
-      // 저장된 선택(postCollector.theme: light/dark)이 없으면 시스템 설정을 따른다.
+      // 기본은 밝은 화면. 토글로 어두운 화면을 고른 경우(postCollector.theme = dark)에만 어둡게 한다.
       (function () {
         var saved = null;
         try { saved = localStorage.getItem("postCollector.theme"); } catch (e) {}
-        var dark = saved ? saved === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+        var dark = saved === "dark";
         if (dark) document.documentElement.classList.add("dark");
         document.querySelector('meta[name="theme-color"]').setAttribute("content", dark ? "#0a1120" : "#16233f");
       })();
