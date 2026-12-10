@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "collector": "bun run src/index.ts collector",
+    "collectors": "bun run src/index.ts collectors",
     "api": "bun run src/index.ts api",
     "test": "bun test --isolate",
     "recover": "bun run src/index.ts recover",

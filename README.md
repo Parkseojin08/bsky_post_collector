@@ -76,8 +76,11 @@ bunx drizzle-kit push --explain
 
 ```sh
 bun run collector --port 3001   # 수집기. 상태는 그 포트의 GET /status (--port 없으면 PORT_COLLECTORS의 첫 번째)
+bun run collectors              # PORT_COLLECTORS의 포트마다 수집기를 하나씩, 한 터미널에서 모두 켬
 bun run api                     # 조회 API. PORT_BACKEND의 GET /posts (읽기 전용 계정만 씀)
 ```
+
+- `bun run collectors`는 출력 줄마다 `[포트]`를 붙여 한 터미널에 모읍니다. Ctrl+C로 모두 끕니다.
 
 - 수집기는 여러 개 띄울 수 있습니다 (레이스 재현용). 수집기마다 `--port`로 다른 포트를 주고, 그 포트를 `PORT_COLLECTORS`에 적어 두면 화면의 상태 탭에 나옵니다.
 - 여러 수집기는 같은 DB에 씁니다. 한 프로세스가 순서대로 처리한다는 가정(4-2 판단 6)이 깨지므로, 같은 글을 동시에 넣으려다 실패하는 등의 레이스가 생길 수 있습니다 (미검증).

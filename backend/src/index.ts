@@ -1,4 +1,5 @@
 import type { Server } from "node:http";
+import { join } from "node:path";
 import { checkDbConnection, closeDb, db, openReadDb } from "./db/client";
 import { posts } from "./db/schema";
 import { collectorStatus, startCollector } from "./collector/index";
@@ -8,20 +9,23 @@ import { startApi, startStatusServer } from "./api/index";
 // - bun run collector [--port N]: 수집기. 수집기 상태(GET /status)를 N으로 연다. DB는 수집기 계정(DATABASE_URL).
 //   수집기를 여러 개 띄울 수 있다 (레이스 재현용). 화면은 .env PORT_COLLECTORS(쉼표로 나눈 포트 목록)의 수집기를 모두 본다.
 //   --port가 없으면 PORT_COLLECTORS의 첫 번째 포트를 쓴다.
+// - bun run collectors: PORT_COLLECTORS의 포트마다 수집기 프로세스를 하나씩 띄운다 (한 줄로 여러 개 켜기).
+//   출력은 줄마다 [포트]를 붙여 한 터미널에 모은다. Ctrl+C로 모두 끈다.
 // - bun run api: 조회 API(GET /posts)를 PORT_BACKEND로 연다. DB는 읽기 전용 계정(DATABASE_READ_URL)만 쓴다.
 // 복구(7단계 판단 1): bun run recover --after-seq N (수집기 실행 방식과 같고 시작 지점만 다르다)
 //   posts가 비어 있을 때만 시작한다. N 다음부터 아카이브에서 받은 뒤 실시간으로 넘어가 평소처럼 수집한다.
 //   --after-seq는 필수이고 기본값이 없다 (아카이브 처음부터는 --after-seq 0).
 
 const USAGE = "사용법: bun run recover --after-seq <seq>  (아카이브 처음부터는 --after-seq 0)";
-const MODE_USAGE = "사용법: bun run collector [--port N] | bun run api | bun run recover --after-seq <seq> [--port N]";
+const MODE_USAGE = "사용법: bun run collector [--port N] | bun run collectors | bun run api | bun run recover --after-seq <seq> [--port N]";
 
-type Mode = { kind: "collector"; afterSeq?: number } | { kind: "api" };
+type Mode = { kind: "collector"; afterSeq?: number } | { kind: "collectors" } | { kind: "api" };
 
 /** 실행 방식. recover는 시작 지점이 정해진 collector다. */
 function parseMode(argv: string[]): Mode {
   const recover = parseRecoverArgs(argv);
   if (recover) return { kind: "collector", afterSeq: recover.afterSeq };
+  if (argv.includes("collectors")) return { kind: "collectors" };
   if (argv.includes("collector")) return { kind: "collector" };
   if (argv.includes("api")) return { kind: "api" };
   throw new Error(`실행 방식이 없습니다. ${MODE_USAGE}`);
@@ -75,6 +79,55 @@ function parseRecoverArgs(argv: string[]): { afterSeq: number } | undefined {
   }
   return { afterSeq: Number(value) };
 }
+/** 자식 프로세스 출력을 줄 단위로 읽어 앞에 prefix를 붙여 쓴다 (여러 수집기 출력이 한 줄 안에서 섞이지 않게). */
+async function pipeLines(stream: ReadableStream<Uint8Array>, prefix: string, out: NodeJS.WriteStream): Promise<void> {
+  const decoder = new TextDecoder();
+  let rest = "";
+  for await (const bytes of stream) {
+    const lines = (rest + decoder.decode(bytes, { stream: true })).split(/\r?\n/);
+    rest = lines.pop() ?? "";
+    for (const line of lines) out.write(`${prefix}${line}\n`);
+  }
+  if (rest) out.write(`${prefix}${rest}\n`);
+}
+
+/** 여러 수집기 모드의 자식 프로세스. 비어 있으면 여러 수집기 모드가 아니다. */
+let children: ReturnType<typeof Bun.spawn>[] = [];
+
+/** bun run collectors: PORT_COLLECTORS의 포트마다 `collector --port N` 프로세스를 띄우고, 모두 끝날 때까지 기다린다. */
+async function runAllCollectors(): Promise<void> {
+  const ports = readCollectorPorts();
+  if (ports.length === 0) throw new Error("PORT_COLLECTORS가 없습니다 (.env 확인, 예: 3001,3002,3003)");
+  console.log(`[collectors] 수집기 ${ports.length}개 시작: ${ports.join(", ")}`);
+  children = ports.map((port) => {
+    // 자식은 이 파일을 collector 모드로 실행한다. cwd는 backend/ (.env를 읽도록).
+    const child = Bun.spawn([process.execPath, import.meta.path, "collector", "--port", String(port)], {
+      cwd: join(import.meta.dir, ".."),
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    void pipeLines(child.stdout, `[${port}] `, process.stdout);
+    void pipeLines(child.stderr, `[${port}] `, process.stderr);
+    void child.exited.then((code) => console.log(`[collectors] ${port} 수집기 종료 (코드 ${code})`));
+    return child;
+  });
+  await Promise.all(children.map((child) => child.exited));
+  console.log("[collectors] 모든 수집기 종료");
+  process.exit(0);
+}
+
+/**
+ * 여러 수집기 모드의 종료. Ctrl+C(SIGINT)는 같은 터미널의 자식에게도 가므로 자식이 스스로 정리하며 끝나기를 기다리고,
+ * 10초 안에 끝나지 않은 자식만 강제로 끝낸다. SIGTERM은 자식에게 전달한다.
+ */
+function stopChildren(signal: string): void {
+  console.log(`[collectors] ${signal} 받음, 수집기 ${children.length}개 종료 대기`);
+  if (signal === "SIGTERM") for (const child of children) child.kill("SIGTERM");
+  setTimeout(() => {
+    for (const child of children) if (child.exitCode === null) child.kill("SIGKILL");
+  }, 10_000).unref();
+}
+
 let server: Server | undefined;
 let shuttingDown = false;
 let collectorDone: Promise<void> | undefined;
@@ -84,6 +137,10 @@ const collectorAbort = new AbortController();
 
 async function main(): Promise<void> {
   const mode = parseMode(process.argv.slice(2));
+  if (mode.kind === "collectors") {
+    await runAllCollectors();
+    return;
+  }
   if (mode.kind === "api") {
     // 조회 API는 posts에 SELECT만 있는 별도 계정으로 접속한다 (백엔드 API 설계서).
     const port = readPort("PORT_BACKEND");
@@ -124,6 +181,10 @@ async function closeConnections(): Promise<void> {
 async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
+  if (children.length > 0) {
+    stopChildren(signal);
+    return;
+  }
   console.log(`[main] ${signal} 받음, 종료`);
 
   if (collectorDone) {
