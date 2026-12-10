@@ -49,7 +49,7 @@ bun install
 | `DATABASE_URL` | PostgreSQL 접속 주소 | 실행 시 |
 | `DATABASE_READ_URL` | 조회 API용 읽기 전용 접속 주소 (posts SELECT만) | 실행 시 |
 | `PORT_BACKEND` | 조회 API 포트 | 조회 API 실행 시 |
-| `PORT_COLLECTOR` | 수집기 상태(`GET /status`) 포트 | 수집기 실행 시, 프론트 실행 시 |
+| `PORT_COLLECTORS` | 수집기 상태(`GET /status`) 포트 목록, 쉼표로 나눔. 예: `3001,3002,3003` | 수집기 실행 시, 프론트 실행 시 |
 | `PORT_FRONTEND` | 프론트 개발 서버 포트 (frontend가 읽음) | 프론트 실행 시 |
 | `JETSTREAM_URL` | Jetstream v2 실시간 주소. 예: `wss://jetstream.us-east.bsky.network/xrpc/network.bsky.jetstream.subscribeEvents` | 실행 시 |
 | `JETSTREAM_API_KEY` | Replay용 API 키 (https://bsky.network/account 에서 발급) | 복구, 36시간 넘게 꺼져 있었을 때 |
@@ -75,13 +75,16 @@ bunx drizzle-kit push --explain
 수집기와 조회 API를 각각 다른 터미널에서 켭니다. 하나만 켜도 됩니다.
 
 ```sh
-bun run collector   # 수집기. 상태는 PORT_COLLECTOR의 GET /status
-bun run api         # 조회 API. PORT_BACKEND의 GET /posts (읽기 전용 계정만 씀)
+bun run collector --port 3001   # 수집기. 상태는 그 포트의 GET /status (--port 없으면 PORT_COLLECTORS의 첫 번째)
+bun run api                     # 조회 API. PORT_BACKEND의 GET /posts (읽기 전용 계정만 씀)
 ```
+
+- 수집기는 여러 개 띄울 수 있습니다 (레이스 재현용). 수집기마다 `--port`로 다른 포트를 주고, 그 포트를 `PORT_COLLECTORS`에 적어 두면 화면의 상태 탭에 나옵니다.
+- 여러 수집기는 같은 DB에 씁니다. 한 프로세스가 순서대로 처리한다는 가정(4-2 판단 6)이 깨지므로, 같은 글을 동시에 넣으려다 실패하는 등의 레이스가 생길 수 있습니다 (미검증).
 
 - 시작 지점은 posts의 가장 큰 seq입니다. posts가 비어 있으면 현재 시점부터 받습니다.
 - 꺼져 있던 시간이 길어 실시간 연결이 거절되면(약 36시간, HTTP 400), `JETSTREAM_API_KEY`가 있을 때 아카이브(Replay)에서 받은 뒤 실시간으로 돌아옵니다. 키가 없으면 멈춥니다.
-- 수집기 상태는 수집기 포트(`PORT_COLLECTOR`)의 `GET /status`로 확인합니다. 수집이 멈춰도(4xx 거절 등) 수집기 프로세스는 남아 멈춘 이유를 보여 줍니다.
+- 수집기 상태는 그 수집기 포트의 `GET /status`로 확인합니다. 수집이 멈춰도(4xx 거절 등) 수집기 프로세스는 남아 멈춘 이유를 보여 줍니다.
 
 ### 5. 복구 (DB를 잃었을 때)
 
@@ -104,17 +107,17 @@ bun install
 bun run dev
 ```
 
-- 개발 서버 포트는 `backend/.env`의 `PORT_FRONTEND`, `/api/status`는 수집기(`PORT_COLLECTOR`), 그 밖의 `/api/*` 요청은 조회 API(`PORT_BACKEND`)로 넘깁니다.
+- 개발 서버 포트는 `backend/.env`의 `PORT_FRONTEND`, `/api/collectors/{포트}/status`는 그 포트의 수집기(`PORT_COLLECTORS`), 그 밖의 `/api/*` 요청은 조회 API(`PORT_BACKEND`)로 넘깁니다.
 - `bun run build`로 타입 검사와 빌드를 합니다 (`dist/`는 커밋하지 않음).
 
-화면은 탭 4개입니다. 백엔드 API는 `GET /posts`(검색어 `q` 포함), `GET /posts?uri=`, `GET /status`를 씁니다.
+화면은 탭 4개입니다. 백엔드 API는 `GET /posts`(검색어 `q` 포함), `GET /posts?uri=`, 수집기마다 `GET /status`를 씁니다.
 
 | 탭 | 내용 |
 | --- | --- |
 | 목록 | did·status·type 필터, 최신순 표, '더 보기'로 다음 페이지. 작성자 did를 누르면 그 작성자 글만 봅니다. 목록은 '새로고침'을 눌렀을 때만 다시 읽습니다. |
 | 검색 | 검색어로 본문과 링크 카드 제목을 찾아(부분 일치, 삭제된 글 제외) 카드로 보여 줍니다. 사진이 있으면 작은 그림이 붙습니다. |
 | 상세 | 목록·검색에서 고른 글을 다시 읽어 본문, 시각, status·type, 사진, 링크 카드, record 전체를 보여 줍니다. 사진은 Bluesky 이미지 서버(cdn.bsky.app)에서 받고, 작성자가 성인물·잔인함 라벨을 붙인 사진은 눌러야 보입니다. |
-| 상태 | 수집기 상태(수집 중/멈춤, 단계, 멈춘 이유, 마지막 seq·처리 시각). 5초마다 다시 읽고, 요약은 머리글에도 보입니다. |
+| 상태 | `PORT_COLLECTORS`의 수집기마다 수집 중/멈춤/꺼짐, 단계, 마지막 seq(앞선 수집기와 차이), 처리 시각, 멈춘 이유. 5초마다 다시 읽고, "수집기 2/3 수집 중" 같은 요약은 머리글에도 보입니다. |
 
 ### 7. 타입 검사와 테스트
 
@@ -153,11 +156,12 @@ frontend/                # Vite + React + TS, 따로 설치·실행
    ├─ main.tsx           # 진입점
    ├─ index.css          # Tailwind
    ├─ api.ts             # 조회 API 클라이언트
-   ├─ App.tsx            # 탭, 상태 5초 갱신
+   ├─ App.tsx            # 탭, 수집기 상태 5초 갱신
    ├─ PostList.tsx       # 목록 탭
    ├─ SearchView.tsx     # 검색 탭
    ├─ PostDetail.tsx     # 상세 탭 (사진, 링크 카드)
-   ├─ StatusView.tsx     # 상태 탭
+   ├─ StatusView.tsx     # 상태 탭 (수집기 여러 개)
+   ├─ collectors.ts      # 수집기 상태 분류·집계
    ├─ embed.ts           # 사진·링크 카드·콘텐츠 라벨 (Bluesky CDN 주소)
    ├─ Badge.tsx          # 배지
    └─ format.ts          # 시각·문구 도우미

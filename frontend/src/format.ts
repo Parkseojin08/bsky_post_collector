@@ -46,12 +46,6 @@ export const TYPE_BADGE: Record<PostType, string> = {
   delete: "bg-rose-100 text-rose-800",
 };
 
-export const PHASE_LABEL: Record<NonNullable<CollectorStatus["phase"]>, string> = {
-  replay: "아카이브에서 받는 중 (replay)",
-  live: "실시간 (live)",
-  reconnecting: "다시 연결 중 (reconnecting)",
-};
-
 /** 머리글 배지용 짧은 단계 이름 */
 export const PHASE_SHORT: Record<NonNullable<CollectorStatus["phase"]>, string> = {
   replay: "아카이브",

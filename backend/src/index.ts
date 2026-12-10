@@ -5,14 +5,16 @@ import { collectorStatus, startCollector } from "./collector/index";
 import { startApi, startStatusServer } from "./api/index";
 
 // 수집기와 조회 API는 따로 실행한다 (수집기가 꺼져 있어도 저장된 글을 조회할 수 있게).
-// - bun run collector: 수집기. 수집기 상태(GET /status)를 PORT_COLLECTOR로 연다. DB는 수집기 계정(DATABASE_URL).
+// - bun run collector [--port N]: 수집기. 수집기 상태(GET /status)를 N으로 연다. DB는 수집기 계정(DATABASE_URL).
+//   수집기를 여러 개 띄울 수 있다 (레이스 재현용). 화면은 .env PORT_COLLECTORS(쉼표로 나눈 포트 목록)의 수집기를 모두 본다.
+//   --port가 없으면 PORT_COLLECTORS의 첫 번째 포트를 쓴다.
 // - bun run api: 조회 API(GET /posts)를 PORT_BACKEND로 연다. DB는 읽기 전용 계정(DATABASE_READ_URL)만 쓴다.
 // 복구(7단계 판단 1): bun run recover --after-seq N (수집기 실행 방식과 같고 시작 지점만 다르다)
 //   posts가 비어 있을 때만 시작한다. N 다음부터 아카이브에서 받은 뒤 실시간으로 넘어가 평소처럼 수집한다.
 //   --after-seq는 필수이고 기본값이 없다 (아카이브 처음부터는 --after-seq 0).
 
 const USAGE = "사용법: bun run recover --after-seq <seq>  (아카이브 처음부터는 --after-seq 0)";
-const MODE_USAGE = "사용법: bun run collector | bun run api | bun run recover --after-seq <seq>";
+const MODE_USAGE = "사용법: bun run collector [--port N] | bun run api | bun run recover --after-seq <seq> [--port N]";
 
 type Mode = { kind: "collector"; afterSeq?: number } | { kind: "api" };
 
@@ -31,6 +33,34 @@ function readPort(name: string): number {
   if (!Number.isInteger(port) || port <= 0) {
     throw new Error(`${name}가 올바르지 않습니다 (.env 확인)`);
   }
+  return port;
+}
+
+const isPort = (n: number) => Number.isInteger(n) && n > 0 && n <= 65535;
+
+/** .env PORT_COLLECTORS (예: 3001,3002,3003). 없으면 빈 목록, 형식이 틀리면 예외. */
+function readCollectorPorts(): number[] {
+  const text = process.env.PORT_COLLECTORS?.trim();
+  if (!text) return [];
+  const ports = text.split(",").map((part) => Number(part.trim()));
+  if (!ports.every(isPort) || new Set(ports).size !== ports.length) {
+    throw new Error("PORT_COLLECTORS가 올바르지 않습니다. 쉼표로 나눈 서로 다른 포트 번호 (예: 3001,3002,3003). (.env 확인)");
+  }
+  return ports;
+}
+
+/** 수집기 상태 포트: --port N, 없으면 PORT_COLLECTORS의 첫 번째. 목록에 없는 포트면 화면에 보이지 않는다고 알린다. */
+function collectorPort(argv: string[]): number {
+  const ports = readCollectorPorts();
+  const i = argv.indexOf("--port");
+  if (i < 0) {
+    const first = ports[0];
+    if (first === undefined) throw new Error(`--port도 PORT_COLLECTORS도 없습니다. ${MODE_USAGE}`);
+    return first;
+  }
+  const port = Number(argv[i + 1]);
+  if (!/^\d+$/.test(argv[i + 1] ?? "") || !isPort(port)) throw new Error(`--port 값이 올바르지 않습니다. ${MODE_USAGE}`);
+  if (!ports.includes(port)) console.warn(`[main] 포트 ${port}는 PORT_COLLECTORS에 없어 화면의 상태 탭에 나오지 않습니다`);
   return port;
 }
 
@@ -64,7 +94,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const port = readPort("PORT_COLLECTOR");
+  const port = collectorPort(process.argv.slice(2));
   collectorDbOpen = true;
   await checkDbConnection();
   if (mode.afterSeq !== undefined) {

@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { ApiError, getStatus, type CollectorStatus, type PostFilter } from "./api";
+import { ApiError, COLLECTOR_PORTS, getCollectorStatus, type PostFilter } from "./api";
 import { Badge } from "./Badge";
-import { PHASE_SHORT, errorText } from "./format";
+import { countKinds, type CollectorSnapshot } from "./collectors";
+import { errorText } from "./format";
 import { PostDetail } from "./PostDetail";
 import { PostList } from "./PostList";
 import { SearchView } from "./SearchView";
@@ -21,17 +22,6 @@ const TABS: { id: Tab; label: string }[] = [
 
 const STATUS_POLL_MS = 5000;
 
-/**
- * 상태 조회 결과. fetchedAt은 마지막으로 성공한 시각, error는 마지막 시도의 오류.
- * offline: 수집기 프로세스에 닿지 못함 (꺼져 있음). 수집기와 조회 API는 따로 실행되므로, 이때도 목록·상세는 동작한다.
- */
-export interface StatusSnapshot {
-  status: CollectorStatus | null;
-  fetchedAt: number | null;
-  error: string | null;
-  offline: boolean;
-}
-
 /** 선택한 글. 같은 글을 다시 눌러도 다시 읽도록 key를 함께 둔다. */
 export interface Selection {
   uri: string;
@@ -42,22 +32,30 @@ export function App() {
   const [tab, setTab] = useState<Tab>("list");
   const [filter, setFilter] = useState<PostFilter>({});
   const [selection, setSelection] = useState<Selection | null>(null);
-  const [snapshot, setSnapshot] = useState<StatusSnapshot>({ status: null, fetchedAt: null, error: null, offline: false });
+  const [collectors, setCollectors] = useState<CollectorSnapshot[]>(() =>
+    COLLECTOR_PORTS.map((port) => ({ port, status: null, fetchedAt: null, error: null, offline: false })),
+  );
 
-  // 상태는 5초마다 다시 읽는다. 앞 요청이 아직 안 끝났으면 취소하고 새로 보낸다.
+  // 수집기 상태는 5초마다 모든 포트에 동시에 묻는다. 앞 요청이 아직 안 끝났으면 취소하고 새로 보낸다.
   useEffect(() => {
     let controller: AbortController | null = null;
+    const update = (port: number, patch: Partial<CollectorSnapshot>) =>
+      setCollectors((prev) => prev.map((s) => (s.port === port ? { ...s, ...patch } : s)));
     const load = async () => {
       controller?.abort();
       const current = new AbortController();
       controller = current;
-      try {
-        const status = await getStatus(current.signal);
-        setSnapshot({ status, fetchedAt: Date.now(), error: null, offline: false });
-      } catch (e) {
-        if (current.signal.aborted) return;
-        setSnapshot((prev) => ({ ...prev, error: errorText(e), offline: e instanceof ApiError && e.status === 0 }));
-      }
+      await Promise.all(
+        COLLECTOR_PORTS.map(async (port) => {
+          try {
+            const status = await getCollectorStatus(port, current.signal);
+            update(port, { status, fetchedAt: Date.now(), error: null, offline: false });
+          } catch (e) {
+            if (current.signal.aborted) return;
+            update(port, { error: errorText(e), offline: e instanceof ApiError && e.status === 0 });
+          }
+        }),
+      );
     };
     void load();
     const timer = setInterval(load, STATUS_POLL_MS);
@@ -99,7 +97,7 @@ export function App() {
               </button>
             ))}
           </nav>
-          <StatusSummary snapshot={snapshot} onClick={() => setTab("status")} />
+          <StatusSummary collectors={collectors} onClick={() => setTab("status")} />
         </div>
       </header>
       <main className="mx-auto max-w-6xl px-4 py-4">
@@ -113,26 +111,29 @@ export function App() {
           <PostDetail selection={selection} onDidClick={filterByDid} />
         </div>
         <div hidden={tab !== "status"}>
-          <StatusView snapshot={snapshot} />
+          <StatusView collectors={collectors} />
         </div>
       </main>
     </div>
   );
 }
 
-/** 머리글 오른쪽의 상태 요약. 누르면 상태 탭. */
-function StatusSummary({ snapshot, onClick }: { snapshot: StatusSnapshot; onClick: () => void }) {
-  const { status, error, offline } = snapshot;
-  let badge;
-  // 마지막 읽기가 실패했으면 이전 값(수집 중 등)을 머리글에 내세우지 않는다. 이전 값은 상태 탭에서 본다.
-  if (offline) badge = <Badge className="bg-zinc-200 text-zinc-700">수집기 꺼짐</Badge>;
-  else if (error) badge = <Badge className="bg-rose-100 text-rose-800">상태를 읽을 수 없음</Badge>;
-  else if (!status) badge = <Badge className="bg-zinc-100 text-zinc-600">불러오는 중</Badge>;
-  else if (status.state === "stopped") badge = <Badge className="bg-rose-100 text-rose-800">수집 멈춤</Badge>;
-  else badge = <Badge className="bg-emerald-100 text-emerald-800">수집 중 · {status.phase ? PHASE_SHORT[status.phase] : "-"}</Badge>;
+/** 머리글 오른쪽의 수집기 요약 (몇 개 중 몇 개가 수집 중인지). 누르면 상태 탭. */
+function StatusSummary({ collectors, onClick }: { collectors: CollectorSnapshot[]; onClick: () => void }) {
+  const counts = countKinds(collectors);
+  const total = collectors.length;
+  const problem = counts.stopped + counts.error;
+  let className = "bg-emerald-100 text-emerald-800";
+  if (counts.running === 0) className = "bg-zinc-200 text-zinc-700";
+  if (problem > 0) className = "bg-rose-100 text-rose-800";
   return (
-    <button type="button" onClick={onClick} className="ml-auto flex items-center gap-2 text-sm text-zinc-600">
-      {badge}
+    <button type="button" onClick={onClick} className="ml-auto flex items-center gap-2 text-sm text-zinc-600" title="수집기 상태 보기">
+      <Badge className={className}>
+        수집기 {counts.running}/{total} 수집 중
+        {counts.stopped > 0 && ` · 멈춤 ${counts.stopped}`}
+        {counts.offline > 0 && ` · 꺼짐 ${counts.offline}`}
+        {counts.error > 0 && ` · 확인 불가 ${counts.error}`}
+      </Badge>
     </button>
   );
 }

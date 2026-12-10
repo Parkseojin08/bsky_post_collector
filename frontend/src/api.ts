@@ -98,7 +98,12 @@ export function getPost(uri: string, signal?: AbortSignal): Promise<Post> {
   return request<Post>(`/posts?uri=${encodeURIComponent(uri)}`, signal);
 }
 
-/** 수집기 상태. 수집기 프로세스가 따로 연다 (bun run collector). 꺼져 있으면 ApiError(0). */
-export function getStatus(signal?: AbortSignal): Promise<CollectorStatus> {
-  return request<CollectorStatus>("/status", signal, "수집기에 연결할 수 없습니다");
+declare const __COLLECTOR_PORTS__: number[];
+
+/** 화면이 보는 수집기 포트 목록 (backend/.env PORT_COLLECTORS, vite.config.ts가 넣는다). */
+export const COLLECTOR_PORTS: readonly number[] = __COLLECTOR_PORTS__;
+
+/** 수집기 하나의 상태. 수집기는 프로세스마다 자기 포트로 /status를 연다 (bun run collector --port N). 꺼져 있으면 ApiError(0). */
+export function getCollectorStatus(port: number, signal?: AbortSignal): Promise<CollectorStatus> {
+  return request<CollectorStatus>(`/collectors/${port}/status`, signal, "수집기에 연결할 수 없습니다");
 }
