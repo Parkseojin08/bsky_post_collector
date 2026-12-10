@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { getPosts, type Post, type PostFilter, type PostStatus, type PostType } from "./api";
 import { Author } from "./Author";
 import { Badge } from "./Badge";
+import { resolveActor } from "./profiles";
 import { STATUS_BADGE, TYPE_BADGE, errorText, formatTime, postText } from "./format";
 
 const STATUSES: PostStatus[] = ["existing", "delete", "account_deleted"];
@@ -21,6 +22,9 @@ export function PostList({ filter, onFilterChange, onSelect, selectedUri }: Prop
   // 입력 중인 필터 (적용 전). 적용된 필터가 바뀌면(did 클릭 등) 따라간다.
   const [draft, setDraft] = useState<PostFilter>(filter);
   useEffect(() => setDraft(filter), [filter]);
+  // 작성자 입력 (DID 또는 @핸들). 작성자가 정해져 있으면 입력칸 대신 [이름 · @핸들] 칩을 보여 준다.
+  const [authorInput, setAuthorInput] = useState("");
+  const [resolving, setResolving] = useState(false);
 
   const [posts, setPosts] = useState<Post[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -74,24 +78,61 @@ export function PostList({ filter, onFilterChange, onSelect, selectedUri }: Prop
       });
   };
 
-  const apply = (e: FormEvent) => {
+  const apply = async (e: FormEvent) => {
     e.preventDefault();
-    const did = draft.did?.trim();
-    onFilterChange({ did: did || undefined, status: draft.status, type: draft.type });
+    const base = { status: draft.status, type: draft.type };
+    // 작성자 칩이 있으면 그 작성자를 유지한다. 입력이 있으면 DID나 핸들을 DID로 바꾼다.
+    const text = authorInput.trim();
+    if (filter.did || text === "") {
+      onFilterChange({ ...base, did: filter.did });
+      return;
+    }
+    setResolving(true);
+    setError(null);
+    try {
+      const did = await resolveActor(text);
+      if (!did) {
+        setError(`"${text}" 계정을 찾을 수 없습니다 (DID 또는 @핸들로 입력)`);
+        return;
+      }
+      setAuthorInput("");
+      onFilterChange({ ...base, did });
+    } catch (err) {
+      setError(`핸들을 확인하지 못했습니다: ${errorText(err)}`);
+    } finally {
+      setResolving(false);
+    }
   };
 
   return (
     <section className="space-y-3">
       <form onSubmit={apply} className="flex flex-wrap items-end gap-2 rounded border border-zinc-200 bg-white p-3 text-sm">
-        <label className="flex min-w-64 flex-1 flex-col gap-1">
-          <span className="text-xs text-zinc-500">작성자 did</span>
-          <input
-            value={draft.did ?? ""}
-            onChange={(e) => setDraft({ ...draft, did: e.target.value })}
-            placeholder="did:plc:..."
-            className="rounded border border-zinc-300 px-2 py-1.5 font-mono text-xs"
-          />
-        </label>
+        <div className="flex min-w-64 flex-1 flex-col gap-1">
+          <span className="text-xs text-zinc-500">작성자</span>
+          {filter.did ? (
+            <span className="flex items-center gap-2 rounded border border-zinc-300 bg-zinc-50 px-2 py-1">
+              <span className="min-w-0 flex-1">
+                <Author did={filter.did} />
+              </span>
+              <button
+                type="button"
+                aria-label="작성자 조건 지우기"
+                onClick={() => onFilterChange({ ...filter, did: undefined })}
+                className="shrink-0 rounded px-1.5 text-zinc-500 hover:bg-zinc-200 hover:text-zinc-900"
+              >
+                ×
+              </button>
+            </span>
+          ) : (
+            <input
+              aria-label="작성자 DID 또는 핸들"
+              value={authorInput}
+              onChange={(e) => setAuthorInput(e.target.value)}
+              placeholder="did:plc:... 또는 @handle.bsky.social"
+              className="rounded border border-zinc-300 px-2 py-1.5 text-sm"
+            />
+          )}
+        </div>
         <label className="flex flex-col gap-1">
           <span className="text-xs text-zinc-500">status</span>
           <select
@@ -122,8 +163,12 @@ export function PostList({ filter, onFilterChange, onSelect, selectedUri }: Prop
             ))}
           </select>
         </label>
-        <button type="submit" className="rounded bg-zinc-900 px-3 py-1.5 text-white hover:bg-zinc-700">
-          적용
+        <button
+          type="submit"
+          disabled={resolving}
+          className="rounded bg-zinc-900 px-3 py-1.5 text-white hover:bg-zinc-700 disabled:bg-zinc-400"
+        >
+          {resolving ? "확인 중" : "적용"}
         </button>
         <button
           type="button"
@@ -133,19 +178,6 @@ export function PostList({ filter, onFilterChange, onSelect, selectedUri }: Prop
           새로고침
         </button>
       </form>
-
-      {filter.did && (
-        <p className="flex items-center gap-2 text-sm text-zinc-600">
-          작성자: <Author did={filter.did} />
-          <button
-            type="button"
-            onClick={() => onFilterChange({ ...filter, did: undefined })}
-            className="rounded border border-zinc-300 px-2 py-0.5 text-xs hover:bg-zinc-100"
-          >
-            지우기
-          </button>
-        </p>
-      )}
 
       {error && <p className="rounded bg-rose-50 px-3 py-2 text-sm text-rose-800">오류: {error}</p>}
       {loading === "first" && <p className="text-sm text-zinc-500">불러오는 중</p>}

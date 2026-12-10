@@ -41,3 +41,20 @@ export function useProfile(did: string): Profile | null | undefined {
 export function shownHandle(profile: Profile): string | null {
   return profile.handle === "handle.invalid" ? null : `@${profile.handle}`;
 }
+
+/**
+ * 목록의 작성자 입력을 DID로. "did:..."는 그대로, 그 밖에는 핸들로 보고(앞의 @는 뺀다)
+ * Bluesky 공개 API(getProfiles는 핸들도 받는다)로 DID를 찾는다. 못 찾으면 null.
+ */
+export async function resolveActor(input: string): Promise<string | null> {
+  const text = input.trim().replace(/^@/, "");
+  if (text === "") return null;
+  if (text.startsWith("did:")) return text;
+  // 핸들은 점이 있는 도메인 모양이다 (예: alice.bsky.social). 아니면 묻지 않는다.
+  if (!/^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(text)) return null;
+  const res = await fetch(`${ENDPOINT}?${new URLSearchParams({ actors: text })}`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const body = (await res.json()) as { profiles?: unknown };
+  const first = Array.isArray(body.profiles) ? (body.profiles[0] as Record<string, unknown> | undefined) : undefined;
+  return str(first?.did) ?? null;
+}
