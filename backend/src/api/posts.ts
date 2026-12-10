@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { and, eq, sql, type SQL } from "drizzle-orm";
 import type { db as Database } from "../db/client";
+import { parseDatetime } from "../collector/validate";
 import { posts } from "../db/schema";
 
 // GET /posts (6단계, 백엔드 API 설계서 2~4장).
@@ -9,6 +10,10 @@ import { posts } from "../db/schema";
 // DB에서 문자열로 꺼내고, 다음 페이지 비교도 DB에서 한다 (JS Date는 밀리초로 잘린다).
 // q(검색어): record.text와 링크 카드 제목(record.embed.external.title)의 부분 일치 (ILIKE, 대소문자 무시).
 // 인덱스 없이 훑는다 (CLAUDE.md 검색 탭 결정). %·_·\는 글자 그대로 찾도록 이스케이프한다.
+// 검색 탭 필터 (CLAUDE.md 검색 탭 필터 결정):
+// - has_image=true: 사진이 붙은 글만 (embed.images, 또는 인용+사진 recordWithMedia의 media.images). true 말고는 400.
+// - lang: record.langs에 그 언어가 있는 글만. 대소문자 무시, "en"은 "en-US"도 포함. 형식(BCP 47 비슷)이 틀리면 400.
+// - since·until: created_at이 since 이상, until 미만. 시간대가 있는 ISO 8601(4-1 판단 1과 같은 기준). since >= until이면 400.
 // uri 비교와 정렬은 COLLATE "C"(바이트 순)로 한다. DB 기본 정렬 규칙(Korean_Korea.949)과 상관없이 정렬과 비교가 늘 같게.
 
 export type Db = Pick<typeof Database, "select">;
@@ -18,6 +23,7 @@ const LIMIT_MAX = 100;
 const STATUSES = ["existing", "delete", "account_deleted"] as const;
 const TYPES = ["create", "update", "delete"] as const;
 const Q_MAX = 100;
+const LANG_RE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8}){0,3}$/;
 
 /** cursor의 created_at: DB가 돌려주는 UTC 마이크로초 문자열 형식 (to_char 아래와 같은 모양). */
 const CURSOR_TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
@@ -145,6 +151,17 @@ async function getList(db: Db, req: Request, res: Response): Promise<void> {
   const qText = single(req, "q");
   const q = qText?.trim();
   if (q !== undefined && (q.length === 0 || q.length > Q_MAX)) throw new BadRequest("q 값이 잘못됨");
+  const hasImage = single(req, "has_image");
+  if (hasImage !== undefined && hasImage !== "true") throw new BadRequest("has_image 값이 잘못됨");
+  const lang = single(req, "lang");
+  if (lang !== undefined && !LANG_RE.test(lang)) throw new BadRequest("lang 값이 잘못됨");
+  const since = single(req, "since");
+  const until = single(req, "until");
+  const sinceAt = since === undefined ? undefined : parseDatetime(since);
+  const untilAt = until === undefined ? undefined : parseDatetime(until);
+  if (sinceAt === null) throw new BadRequest("since 값이 잘못됨");
+  if (untilAt === null) throw new BadRequest("until 값이 잘못됨");
+  if (sinceAt && untilAt && sinceAt.getTime() >= untilAt.getTime()) throw new BadRequest("since는 until보다 앞이어야 함");
   // did는 검사 대상이 아니다 (설계서 4장). NUL이 든 did의 글은 있을 수 없으므로 빈 목록. q도 같다.
   if ((did !== undefined && hasNul(did)) || (q !== undefined && hasNul(q))) {
     res.json({ posts: [], cursor: null });
@@ -160,6 +177,21 @@ async function getList(db: Db, req: Request, res: Response): Promise<void> {
     where.push(sql`(${posts.record}->>'text' ilike ${pattern}
       or ${posts.record}->'embed'->'external'->>'title' ilike ${pattern})`);
   }
+  if (hasImage !== undefined) {
+    where.push(sql`(${posts.record}->'embed'->>'$type' = 'app.bsky.embed.images'
+      or (${posts.record}->'embed'->>'$type' = 'app.bsky.embed.recordWithMedia'
+        and ${posts.record}->'embed'->'media'->>'$type' = 'app.bsky.embed.images'))`);
+  }
+  if (lang !== undefined) {
+    // langs가 배열이 아닌 글도 있을 수 있으므로(작성자 앱이 넣은 값) 배열일 때만 펼친다.
+    const prefix = `${lang.toLowerCase()}-%`;
+    where.push(sql`(case when jsonb_typeof(${posts.record}->'langs') = 'array' then exists (
+      select 1 from jsonb_array_elements_text(${posts.record}->'langs') as l(v)
+      where lower(l.v) = ${lang.toLowerCase()} or lower(l.v) like ${prefix}) else false end)`);
+  }
+  // 검사한 원문을 그대로 timestamptz로 넘긴다 (마이크로초가 있으면 유지).
+  if (since !== undefined) where.push(sql`${posts.createdAt} >= ${since}::timestamptz`);
+  if (until !== undefined) where.push(sql`${posts.createdAt} < ${until}::timestamptz`);
   if (cursor) {
     // 정렬(created_at desc, uri asc)에서 cursor 행 다음부터. 시각 비교는 DB에서 (마이크로초 유지).
     // 앞의 created_at <= c는 뜻이 같은 범위 조건이다. OR만 있으면 인덱스 범위로 쓰이지 않아,

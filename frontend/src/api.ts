@@ -38,6 +38,13 @@ export interface PostFilter {
   type?: PostType;
   /** 검색어. 본문과 링크 카드 제목의 부분 일치 (1~100자) */
   q?: string;
+  /** 사진이 붙은 글만 */
+  hasImage?: boolean;
+  /** 언어 (record.langs). "en"은 "en-US"도 포함 */
+  lang?: string;
+  /** 작성 시각 범위: since 이상, until 미만 (ISO 8601, 시간대 포함) */
+  since?: string;
+  until?: string;
   /** 1~100, 없으면 백엔드 기본 50 */
   limit?: number;
 }
@@ -87,6 +94,10 @@ export function getPosts(filter: PostFilter = {}, cursor?: string | null, signal
   if (filter.status) params.set("status", filter.status);
   if (filter.type) params.set("type", filter.type);
   if (filter.q) params.set("q", filter.q);
+  if (filter.hasImage) params.set("has_image", "true");
+  if (filter.lang) params.set("lang", filter.lang);
+  if (filter.since) params.set("since", filter.since);
+  if (filter.until) params.set("until", filter.until);
   if (filter.limit !== undefined) params.set("limit", String(filter.limit));
   if (cursor) params.set("cursor", cursor);
   const query = params.toString();

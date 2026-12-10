@@ -551,6 +551,77 @@ describe("6단계 조회 API", () => {
     expect(res.nul).toEqual({ status: 200, uris: [] });
   });
 
+  // 검색 탭 필터 결정 (CLAUDE.md): has_image=true, lang(대소문자 무시, en은 en-US 포함), since 이상·until 미만.
+  test("추가 검색 필터: 사진 있는 글, 언어, 기간, 잘못된 값 400", async () => {
+    const did = "did:plc:test6xr";
+    const base = { ...FIXTURE.payload.record };
+    const blob = { $type: "blob", ref: { $link: "bafkreitest6xr" }, mimeType: "image/jpeg", size: 1 };
+    const images = { $type: "app.bsky.embed.images", images: [{ alt: "", image: blob }] };
+    const rows: { rkey: string; createdAt: string; record: Record<string, unknown> }[] = [
+      { rkey: "r1", createdAt: "2026-12-07T10:00:00.000Z", record: { ...base, text: "img ko", langs: ["ko"], embed: images } },
+      { rkey: "r2", createdAt: "2026-12-07T11:00:00.000Z", record: { ...base, text: "text en-US", langs: ["en-US"] } },
+      {
+        rkey: "r3",
+        createdAt: "2026-12-07T12:00:00.000Z",
+        record: {
+          ...base,
+          text: "quote+img EN",
+          langs: ["EN"],
+          embed: { $type: "app.bsky.embed.recordWithMedia", media: images, record: { $type: "app.bsky.embed.record", record: { uri: "at://x", cid: "y" } } },
+        },
+      },
+      { rkey: "r4", createdAt: "2026-12-07T13:00:00.000Z", record: { ...base, text: "langs not array", langs: "ko" } },
+      { rkey: "r5", createdAt: "2026-12-07T14:00:00.000Z", record: { ...base, text: "no langs" } },
+    ];
+    delete rows[4]!.record.langs;
+    const res = await inRollback(async (tx) => {
+      for (const r of rows) {
+        await tx.insert(posts).values({
+          uri: postUri(did, r.rkey),
+          did,
+          record: r.record,
+          createdAt: sql`${r.createdAt}::timestamptz` as unknown as Date,
+          seq: 800,
+          type: "create",
+          status: "existing",
+        });
+      }
+      return withApi(tx, async (api) => {
+        const uris = async (query: string) => {
+          const r = await api.get(`/posts?did=${encodeURIComponent(did)}&${query}`);
+          return r.status === 200 ? (r.body.posts as { uri: string }[]).map((p) => p.uri.split("/").pop()) : { status: r.status, body: r.body };
+        };
+        return {
+          image: await uris("has_image=true"),
+          ko: await uris("lang=ko"),
+          en: await uris("lang=en"),
+          enUpper: await uris("lang=EN"),
+          enUS: await uris("lang=en-US"),
+          range: await uris(`since=${encodeURIComponent("2026-12-07T11:00:00Z")}&until=${encodeURIComponent("2026-12-07T13:00:00Z")}`),
+          // 21:30+09:00 = 12:30Z → r4(13:00Z), r5(14:00Z)
+          offset: await uris(`since=${encodeURIComponent("2026-12-07T21:30:00+09:00")}`),
+          combo: await uris(`has_image=true&lang=en&q=quote`),
+          badImage: await uris("has_image=false"),
+          badLang: await uris("lang=%25"),
+          badSince: await uris("since=2026-12-07"),
+          badOrder: await uris(`since=${encodeURIComponent("2026-12-07T12:00:00Z")}&until=${encodeURIComponent("2026-12-07T12:00:00Z")}`),
+        };
+      });
+    });
+    expect(res.image).toEqual(["r3", "r1"]);
+    expect(res.ko).toEqual(["r1"]);
+    expect(res.en).toEqual(["r3", "r2"]);
+    expect(res.enUpper).toEqual(["r3", "r2"]);
+    expect(res.enUS).toEqual(["r2"]);
+    expect(res.range).toEqual(["r3", "r2"]);
+    expect(res.offset).toEqual(["r5", "r4"]);
+    expect(res.combo).toEqual(["r3"]);
+    expect(res.badImage).toEqual({ status: 400, body: { error: "has_image 값이 잘못됨" } });
+    expect(res.badLang).toEqual({ status: 400, body: { error: "lang 값이 잘못됨" } });
+    expect(res.badSince).toEqual({ status: 400, body: { error: "since 값이 잘못됨" } });
+    expect(res.badOrder).toEqual({ status: 400, body: { error: "since는 until보다 앞이어야 함" } });
+  });
+
   test("추가 실행 분리: 조회 API에는 /status가 없고, 수집기 상태 서버에는 /posts가 없다 (둘 다 JSON 404)", async () => {
     const res = await inRollback(async (tx) => ({
       apiStatus: await withApi(tx, (api) => api.get("/status")),
