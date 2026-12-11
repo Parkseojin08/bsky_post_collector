@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ApiError,
   COLLECTOR_PORTS,
@@ -29,6 +29,8 @@ const STATUS_POLL_MS = 5000;
 export interface Selection {
   uri: string;
   key: number;
+  /** 글을 누른 탭과 그때의 스크롤 위치. 상세의 '뒤로'가 그 자리로 돌아간다. */
+  from: { tab: Tab; scrollY: number } | null;
 }
 
 export function App() {
@@ -86,9 +88,27 @@ export function App() {
     };
   }, [pollKey]);
 
+  // 탭을 바꾼 뒤 그 탭이 그려지고 나서 맞출 스크롤 위치
+  const pendingScroll = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (pendingScroll.current === null) return;
+    window.scrollTo(0, pendingScroll.current);
+    pendingScroll.current = null;
+  }, [tab]);
+
   const selectPost = (uri: string) => {
-    setSelection((prev) => ({ uri, key: (prev?.key ?? 0) + 1 }));
+    // 목록·검색 탭은 숨겨 둘 뿐 그대로 남아 있어 페이지·조건이 유지된다. 스크롤 위치만 기억해 둔다.
+    const from = tab === "list" || tab === "search" ? { tab, scrollY: window.scrollY } : null;
+    setSelection((prev) => ({ uri, key: (prev?.key ?? 0) + 1, from }));
+    pendingScroll.current = 0;
     setTab("detail");
+  };
+
+  /** 상세의 '뒤로': 글을 누른 탭으로 돌아가 그때의 스크롤 위치로 */
+  const goBack = () => {
+    if (!selection?.from) return;
+    pendingScroll.current = selection.from.scrollY;
+    setTab(selection.from.tab);
   };
 
   // did를 누르면 그 작성자 글만 본다. status·type 필터는 그대로 둔다.
@@ -134,7 +154,7 @@ export function App() {
           <SearchView onSelect={selectPost} showFuture={showFuture} onShowFutureChange={setShowFuture} />
         </div>
         <div hidden={tab !== "detail"}>
-          <PostDetail selection={selection} onDidClick={filterByDid} />
+          <PostDetail selection={selection} onDidClick={filterByDid} onBack={goBack} />
         </div>
         <div hidden={tab !== "status"}>
           <StatusView collectors={collectors} managed={managed} onChanged={() => setPollKey((k) => k + 1)} />

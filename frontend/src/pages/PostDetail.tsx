@@ -10,10 +10,34 @@ import { STATUS_BADGE, TYPE_BADGE, errorText, formatTime, postText, shortTime } 
 interface Props {
   selection: Selection | null;
   onDidClick: (did: string) => void;
+  /** 글을 누른 탭(목록·검색)의 같은 페이지·위치로 돌아간다 */
+  onBack: () => void;
+}
+
+const BACK_LABEL = { list: "목록으로", search: "검색 결과로" } as const;
+
+/** 상세 탭 위의 '뒤로' 버튼. 목록·검색에서 글을 눌러 들어왔을 때만 보인다 (불러오는 중·오류일 때도). */
+export function PostDetail({ selection, onDidClick, onBack }: Props) {
+  const from = selection?.from?.tab;
+  const label = from === "list" || from === "search" ? BACK_LABEL[from] : null;
+  return (
+    <div className="mx-auto max-w-3xl space-y-3">
+      {label && (
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex items-center gap-1 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm text-zinc-700 hover:bg-zinc-100"
+        >
+          <span aria-hidden>←</span> {label}
+        </button>
+      )}
+      <DetailBody selection={selection} onDidClick={onDidClick} />
+    </div>
+  );
 }
 
 /** 상세 탭: 목록에서 고른 글을 GET /posts?uri= 로 다시 읽어 보여 준다 (목록을 읽은 뒤 바뀌었을 수 있으므로). */
-export function PostDetail({ selection, onDidClick }: Props) {
+function DetailBody({ selection, onDidClick }: Omit<Props, "onBack">) {
   const [post, setPost] = useState<Post | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
