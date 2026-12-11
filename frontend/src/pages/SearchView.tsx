@@ -6,6 +6,7 @@ import { Author } from "../components/Author";
 import { linkCard, postImages } from "../bluesky/embed";
 import { postText, shortTime } from "../lib/format";
 import { usePostWarning } from "../bluesky/moderation";
+import { untilNow } from "../lib/future";
 
 const Q_MAX = 100;
 
@@ -62,8 +63,11 @@ function localDayStart(date: string, days = 0): string | undefined {
   return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + days).toISOString();
 }
 
-/** 화면의 검색 조건을 API 조건으로. 기간의 '최근'은 검색한 시각 기준. 날짜 지정의 끝 날짜는 그날 끝까지. */
-function toPostFilter(q: string, f: Filters): PostFilter {
+/**
+ * 화면의 검색 조건을 API 조건으로. 기간의 '최근'은 검색한 시각 기준. 날짜 지정의 끝 날짜는 그날 끝까지.
+ * showFuture가 false면 until을 검색한 시각까지로 줄여 미래 글을 뺀다.
+ */
+function toPostFilter(q: string, f: Filters, showFuture: boolean): PostFilter {
   const filter: PostFilter = { status: "existing" };
   if (q) filter.q = q;
   if (f.hasImage) filter.hasImage = true;
@@ -74,6 +78,7 @@ function toPostFilter(q: string, f: Filters): PostFilter {
     filter.since = f.from ? localDayStart(f.from) : undefined;
     filter.until = f.to ? localDayStart(f.to, 1) : undefined;
   }
+  if (!showFuture) filter.until = untilNow(filter.until);
   return filter;
 }
 
@@ -92,7 +97,14 @@ function badRange(f: Filters): boolean {
  * 삭제되지 않은 글(existing)만, 최신순 카드. 누르면 상세 탭.
  * 검색한 뒤에는 조건을 바꾸면 바로 다시 찾는다. 검색어는 '검색'(Enter)을 눌러야 바뀐다.
  */
-export function SearchView({ onSelect }: { onSelect: (uri: string) => void }) {
+interface Props {
+  onSelect: (uri: string) => void;
+  /** 미래 글(작성 시각이 지금 뒤)을 보일지. 목록 탭과 같이 쓴다. */
+  showFuture: boolean;
+  onShowFutureChange: (value: boolean) => void;
+}
+
+export function SearchView({ onSelect, showFuture, onShowFutureChange }: Props) {
   const [input, setInput] = useState("");
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
   // 성인물 라벨이 붙은 글을 목록에서 뺄지. API 조건이 아니라 화면에서 거른다 (라벨은 Bluesky에서 받으므로).
@@ -112,11 +124,18 @@ export function SearchView({ onSelect }: { onSelect: (uri: string) => void }) {
   const paged = usePagedPosts(applied);
   const { posts, loading, error } = paged;
 
-  const run = (q: string, f: Filters) => {
+  const run = (q: string, f: Filters, future = showFuture) => {
     if (!hasCondition(q, f) || badRange(f)) return;
     setQuery(q);
-    setApplied(toPostFilter(q, f));
+    setApplied(toPostFilter(q, f, future));
   };
+
+  // 목록 탭에서 토글을 바꿔도 이미 검색한 결과를 다시 찾는다
+  const [prevShowFuture, setPrevShowFuture] = useState(showFuture);
+  if (prevShowFuture !== showFuture) {
+    setPrevShowFuture(showFuture);
+    if (query !== null && hasCondition(query, filters) && !badRange(filters)) setApplied(toPostFilter(query, filters, showFuture));
+  }
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -205,6 +224,10 @@ export function SearchView({ onSelect }: { onSelect: (uri: string) => void }) {
           <label className="flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-2 py-1.5">
             <input type="checkbox" checked={hideAdult} onChange={(e) => toggleHideAdult(e.target.checked)} />
             성인물 숨기기
+          </label>
+          <label className="flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-2 py-1.5">
+            <input type="checkbox" checked={showFuture} onChange={(e) => onShowFutureChange(e.target.checked)} />
+            미래 글 보기
           </label>
           {(filters.hasImage || filters.lang || filters.period !== "all") && (
             <button type="button" onClick={() => changeFilters(EMPTY_FILTERS)} className="text-xs text-zinc-500 underline hover:text-zinc-800">

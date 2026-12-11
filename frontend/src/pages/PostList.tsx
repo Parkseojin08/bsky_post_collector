@@ -1,10 +1,11 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { type Post, type PostFilter, type PostStatus, type PostType } from "../api/backend";
 import { Author } from "../components/Author";
 import { Badge } from "../components/Badge";
 import { resolveActor } from "../bluesky/profiles";
 import { Pager } from "../components/Pager";
 import { usePagedPosts } from "../hooks/usePagedPosts";
+import { untilNow } from "../lib/future";
 import { STATUS_BADGE, TYPE_BADGE, errorText, formatTime, postText, shortTime } from "../lib/format";
 
 const STATUSES: PostStatus[] = ["existing", "delete", "account_deleted"];
@@ -17,6 +18,9 @@ interface Props {
   onSelect: (uri: string) => void;
   /** 상세에서 보고 있는 글. 목록에서 강조한다. */
   selectedUri: string | null;
+  /** 미래 글(작성 시각이 지금 뒤)을 보일지. 검색 탭과 같이 쓴다. */
+  showFuture: boolean;
+  onShowFutureChange: (value: boolean) => void;
 }
 
 /**
@@ -24,7 +28,7 @@ interface Props {
  * '적용'과 '새로고침'은 모두 지금 화면에 입력된 조건으로 첫 페이지부터 다시 읽는다.
  * (onFilterChange에 늘 새 객체를 넘기므로 조건이 같아도 다시 읽는다.)
  */
-export function PostList({ filter, onFilterChange, onSelect, selectedUri }: Props) {
+export function PostList({ filter, onFilterChange, onSelect, selectedUri, showFuture, onShowFutureChange }: Props) {
   // 입력 중인 필터 (적용 전). 적용된 필터가 바뀌면(did 클릭 등) 따라간다.
   const [draft, setDraft] = useState<PostFilter>(filter);
   useEffect(() => setDraft(filter), [filter]);
@@ -35,7 +39,9 @@ export function PostList({ filter, onFilterChange, onSelect, selectedUri }: Prop
   const [filtersOpen, setFiltersOpen] = useState(false);
 
   // 20개씩 번호로 넘긴다 (paging.tsx). filter가 새 객체면 첫 페이지부터 다시 받는다.
-  const paged = usePagedPosts(filter);
+  // 미래 글을 끄면 until을 조건을 정한 시각(적용·새로고침·토글을 누른 때)으로 건다.
+  const effective = useMemo(() => (showFuture ? filter : { ...filter, until: untilNow(filter.until) }), [filter, showFuture]);
+  const paged = usePagedPosts(effective);
   const { posts, loading, loaded } = paged;
   // 작성자 핸들 확인 오류 (목록 읽기 오류는 paged.error)
   const [resolveError, setResolveError] = useState<string | null>(null);
@@ -48,7 +54,8 @@ export function PostList({ filter, onFilterChange, onSelect, selectedUri }: Prop
   };
 
   // 휴대폰의 접힌 조건 요약 (예: "@alice.bsky.social · delete")
-  const summary = [filter.did ? "작성자 1명" : null, filter.status, filter.type].filter(Boolean).join(", ") || "전체 글";
+  const summary =
+    [filter.did ? "작성자 1명" : null, filter.status, filter.type, showFuture ? null : "미래 글 빼고"].filter(Boolean).join(", ") || "전체 글";
 
   /** 화면에 입력된 조건(작성자·status·type)을 적용하고 첫 페이지부터 다시 읽는다. */
   const apply = async () => {
@@ -90,7 +97,9 @@ export function PostList({ filter, onFilterChange, onSelect, selectedUri }: Prop
           <span className="min-w-0 truncate">
             <span className="text-zinc-500">조건 </span>
             {filter.did ? <Author did={filter.did} avatar={false} /> : summary}
-            {filter.did && (filter.status || filter.type) && <span className="text-zinc-500">, {[filter.status, filter.type].filter(Boolean).join(", ")}</span>}
+            {filter.did && (filter.status || filter.type || !showFuture) && (
+              <span className="text-zinc-500">, {[filter.status, filter.type, showFuture ? null : "미래 글 빼고"].filter(Boolean).join(", ")}</span>
+            )}
           </span>
           <span aria-hidden className={`text-zinc-400 transition-transform ${filtersOpen ? "rotate-180" : ""}`}>
             ▾
@@ -166,6 +175,10 @@ export function PostList({ filter, onFilterChange, onSelect, selectedUri }: Prop
               </option>
             ))}
           </select>
+        </label>
+        <label className="col-span-2 flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-2.5 py-2 sm:py-1.5">
+          <input type="checkbox" checked={showFuture} onChange={(e) => onShowFutureChange(e.target.checked)} />
+          미래 글 보기
         </label>
         <div className="col-span-2 flex gap-2 sm:contents">
           <button

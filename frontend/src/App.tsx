@@ -18,6 +18,7 @@ import { PostDetail } from "./pages/PostDetail";
 import { PostList } from "./pages/PostList";
 import { SearchView } from "./pages/SearchView";
 import { StatusView } from "./pages/StatusView";
+import { loadShowFuture, saveShowFuture } from "./lib/future";
 
 // 탭 4개(목록/검색/상세/상태). 세 화면은 늘 렌더하고 보이지 않는 탭만 숨겨, 탭을 오가도 목록의 필터·불러온 페이지가 남는다.
 // 목록 필터와 선택한 글은 App이 가진다 (상세에서 did를 누르면 목록 필터를 바꾸기 때문).
@@ -33,6 +34,12 @@ export interface Selection {
 export function App() {
   const [tab, setTab] = useState<Tab>("list");
   const [filter, setFilter] = useState<PostFilter>({});
+  // 미래 글(작성 시각이 지금 뒤) 보기. 목록·검색 탭이 같이 쓰고 브라우저에 기억한다.
+  const [showFuture, setShowFutureState] = useState(loadShowFuture);
+  const setShowFuture = (value: boolean) => {
+    setShowFutureState(value);
+    saveShowFuture(value);
+  };
   const [selection, setSelection] = useState<Selection | null>(null);
   const [collectors, setCollectors] = useState<CollectorSnapshot[]>(() =>
     COLLECTOR_PORTS.map((port) => ({ port, status: null, fetchedAt: null, error: null, offline: false })),
@@ -121,10 +128,10 @@ export function App() {
       {/* 휴대폰에서는 아래쪽 탭 바에 가리지 않도록 아래 여백을 둔다 */}
       <main className="mx-auto max-w-6xl px-3 pt-3 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:px-4 sm:py-4">
         <div hidden={tab !== "list"}>
-          <PostList filter={filter} onFilterChange={setFilter} onSelect={selectPost} selectedUri={selection?.uri ?? null} />
+          <PostList filter={filter} onFilterChange={setFilter} showFuture={showFuture} onShowFutureChange={setShowFuture} onSelect={selectPost} selectedUri={selection?.uri ?? null} />
         </div>
         <div hidden={tab !== "search"}>
-          <SearchView onSelect={selectPost} />
+          <SearchView onSelect={selectPost} showFuture={showFuture} onShowFutureChange={setShowFuture} />
         </div>
         <div hidden={tab !== "detail"}>
           <PostDetail selection={selection} onDidClick={filterByDid} />
