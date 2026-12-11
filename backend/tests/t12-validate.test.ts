@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { LiveTransport } from "@bsky/jetstream";
-import { TransactionRollbackError, eq, sql } from "drizzle-orm";
+import { TransactionRollbackError, eq, like, sql } from "drizzle-orm";
 import { closeDb, db } from "../src/db/client";
 import { errors, type ErrorRow, type NewErrorRow } from "../src/db/schema";
 import { runJetstream, type JetstreamEvent } from "../src/collector/jetstream";
@@ -89,8 +89,12 @@ async function insertAndReadBack(row: NewErrorRow): Promise<ErrorRow> {
   return saved;
 }
 
+/**
+ * 이 파일의 입력(t12-*.json)이 모두 가진 rev·rkey 값 "3mqvnw25ous2z"(데이터 형식 분석서 예시)가 raw에 든 행만 센다.
+ * errors 전체를 세면 같은 DB에 쓰는 실제 수집기의 기록 때문에 수가 흔들린다.
+ */
 async function countErrors(): Promise<number> {
-  const rows = await db.select({ n: sql<string>`count(*)` }).from(errors);
+  const rows = await db.select({ n: sql<string>`count(*)` }).from(errors).where(like(errors.raw, "%3mqvnw25ous2z%"));
   return Number(rows[0]!.n);
 }
 

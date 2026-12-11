@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { TransactionRollbackError, like, sql } from "drizzle-orm";
+import { TransactionRollbackError, inArray, sql } from "drizzle-orm";
 import { closeDb, db } from "../src/db/client";
 import { posts } from "../src/db/schema";
 import { createApp, createStatusApp, createSupervisorApp, type ManagedCollector } from "../src/api/index";
@@ -27,6 +27,8 @@ import { StatusTracker, type CollectorStatus } from "../src/collector/index";
 // 행의 did는 did:plc:test6x 계열(test6xa, test6xb ...)로 테스트마다 다르게 하고, uri는 at://did/app.bsky.feed.post/rkey.
 
 const MARK = "did:plc:test6x";
+// posts가 커지면(1,000만 행 넘게) did LIKE 앞부분 일치는 인덱스를 못 써 전체를 훑으므로, 테스트 did 목록으로 정확히 센다.
+const TEST_DIDS = [MARK, ...["a", "b", "c", "d", "e", "f", "g", "q", "r", "z"].map((s) => `${MARK}${s}`)];
 const FIXTURE = JSON.parse(readFileSync(join(import.meta.dir, "fixtures", "t02-t03-create.json"), "utf-8")) as {
   payload: { record: Record<string, unknown> };
 };
@@ -134,7 +136,7 @@ async function pageAll(api: Api, query: string, limit: number) {
 }
 
 async function countTestPosts(): Promise<number> {
-  const rows = await db.select({ n: sql<string>`count(*)` }).from(posts).where(like(posts.did, `${MARK}%`));
+  const rows = await db.select({ n: sql<string>`count(*)` }).from(posts).where(inArray(posts.did, TEST_DIDS));
   return Number(rows[0]!.n);
 }
 
@@ -524,7 +526,10 @@ describe("6단계 조회 API", () => {
           underscore: await uris(`q=${encodeURIComponent("_")}`),
           trimmed: await uris(`q=${encodeURIComponent("  ZQX6  ")}`),
           pages: (await pageAll(api, `did=${encodeURIComponent(did)}&q=zqx6`, 2)).map((p) => p.uris.length),
-          noDid: (await api.get(`/posts?q=${encodeURIComponent("100%_zqx6")}`)).body.posts.map((p: { uri: string }) => p.uri),
+          // did 없이 찾기. 기간을 테스트 행의 작성 시각 몇 초로 좁힌다 (없는 검색어를 posts 전체에서 훑으면 1,000만 행 넘게 읽어 30초를 넘는다)
+          noDid: (
+            await api.get(`/posts?q=${encodeURIComponent("100%_zqx6")}&since=2026-12-07T09:00:00Z&until=2026-12-07T09:00:07Z`)
+          ).body.posts.map((p: { uri: string }) => p.uri),
           empty: await uris("q="),
           spaces: await uris(`q=${encodeURIComponent("   ")}`),
           tooLong: await uris(`q=${"a".repeat(101)}`),

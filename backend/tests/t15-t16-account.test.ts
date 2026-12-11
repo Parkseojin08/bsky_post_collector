@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { LiveTransport } from "@bsky/jetstream";
-import { TransactionRollbackError, and, eq, like, sql } from "drizzle-orm";
+import { TransactionRollbackError, and, eq, inArray, sql } from "drizzle-orm";
 import { closeDb, db } from "../src/db/client";
 import { errors, posts, type ErrorRow, type Post } from "../src/db/schema";
 import { runJetstream, type JetstreamEvent } from "../src/collector/jetstream";
@@ -52,6 +52,8 @@ const DID_A = "did:plc:test4x3a";
 const DID_B = "did:plc:test4x3b";
 const DID_C = "did:plc:test4x3c";
 const DID_D = "did:plc:test4x3d";
+// posts가 커지면(1,000만 행 넘게) did LIKE 앞부분 일치는 인덱스를 못 써 전체를 훑으므로, 테스트 did 목록으로 정확히 센다.
+const TEST_DIDS = [DID_PREFIX, DID_A, DID_B, DID_C, DID_D];
 const URI_A1 = `at://${DID_A}/app.bsky.feed.post/test4x3apost1`;
 const URI_A2 = `at://${DID_A}/app.bsky.feed.post/test4x3apost2`;
 const URI_D1 = `at://${DID_D}/app.bsky.feed.post/test4x3dpost1`;
@@ -142,12 +144,12 @@ async function errorsFor(tx: Tx, input: Input<JetstreamEvent>): Promise<number> 
   return Number(rows[0]!.n);
 }
 
-/** 테스트용 did 범위(did:plc:test4x3*)의 행만 센다. 실제 수집기가 같은 DB에 써도 흔들리지 않게 한다. */
+/** 테스트용 did(did:plc:test4x3, test4x3a~d)의 행만 센다. 실제 수집기가 같은 DB에 써도 흔들리지 않게 한다. */
 async function count(table: typeof posts | typeof errors, tx: Tx | typeof db = db): Promise<number> {
   const rows = await tx
     .select({ n: sql<string>`count(*)` })
     .from(table)
-    .where(like(table.did, `${DID_PREFIX}%`));
+    .where(inArray(table.did, TEST_DIDS));
   return Number(rows[0]!.n);
 }
 

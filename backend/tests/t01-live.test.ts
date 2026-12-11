@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { LiveTransport } from "@bsky/jetstream";
-import { TransactionRollbackError, eq, like, sql } from "drizzle-orm";
+import { TransactionRollbackError, eq, inArray, like, sql } from "drizzle-orm";
 import { closeDb, db } from "../src/db/client";
 import { errors, posts, type ErrorRow, type Post } from "../src/db/schema";
 import { runJetstream } from "../src/collector/jetstream";
@@ -39,12 +39,13 @@ import { SERVER_ERROR_REASON_PREFIX } from "../src/collector/handle-event";
 const FIXTURES = join(import.meta.dir, "fixtures");
 const URL = "wss://jetstream.example";
 const MARK = "test4x4";
-const DID_PREFIX = `did:plc:${MARK}`;
 const DID_A = "did:plc:test4x4a";
 const DID_B = "did:plc:test4x4b";
 const DID_C = "did:plc:test4x4c";
 const DID_E = "did:plc:test4x4e";
 const DID_F = "did:plc:test4x4f";
+// posts가 커지면(1,000만 행 넘게) did LIKE 앞부분 일치는 인덱스를 못 써 전체를 훑으므로, 테스트 did 목록으로 정확히 센다.
+const TEST_DIDS = [DID_A, DID_B, DID_C, DID_E, DID_F];
 const postUri = (did: string, rkey: string) => `at://${did}/app.bsky.feed.post/${rkey}`;
 
 function fixture(name: string): string {
@@ -99,7 +100,7 @@ async function readErrorsByRaw(tx: Tx, raw: string): Promise<ErrorRow[]> {
 }
 
 async function countPosts(tx: Tx | typeof db = db): Promise<number> {
-  const rows = await tx.select({ n: sql<string>`count(*)` }).from(posts).where(like(posts.did, `${DID_PREFIX}%`));
+  const rows = await tx.select({ n: sql<string>`count(*)` }).from(posts).where(inArray(posts.did, TEST_DIDS));
   return Number(rows[0]!.n);
 }
 

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { LiveTransport } from "@bsky/jetstream";
-import { TransactionRollbackError, like, sql } from "drizzle-orm";
+import { TransactionRollbackError, eq, sql } from "drizzle-orm";
 import { closeDb, db } from "../src/db/client";
 import { posts } from "../src/db/schema";
 import { runCollector, type CatchUpOptions } from "../src/collector/index";
@@ -103,7 +103,7 @@ async function scenario(tx: Tx, lead: number, catchUp: CatchUpOptions | undefine
 }
 
 async function countPosts(tx: Tx | typeof db = db): Promise<number> {
-  const rows = await tx.select({ n: sql<string>`count(*)` }).from(posts).where(like(posts.did, DID));
+  const rows = await tx.select({ n: sql<string>`count(*)` }).from(posts).where(eq(posts.did, DID));
   return Number(rows[0]!.n);
 }
 

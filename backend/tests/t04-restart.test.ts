@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { LiveTransport } from "@bsky/jetstream";
-import { TransactionRollbackError, eq, like, sql } from "drizzle-orm";
+import { TransactionRollbackError, eq, inArray, like, sql } from "drizzle-orm";
 import { closeDb, db } from "../src/db/client";
 import { errors, posts, type ErrorRow, type Post } from "../src/db/schema";
 import { backoffMs, loadStartSeq, rejectionStatus, runCollector, type CollectorStop } from "../src/collector/index";
@@ -32,9 +32,10 @@ import type { Db } from "../src/collector/handle-event";
 const FIXTURES = join(import.meta.dir, "fixtures");
 const URL_ = "wss://jetstream.example";
 const MARK = "test5x";
-const DID_PREFIX = `did:plc:${MARK}`;
 const DID_A = "did:plc:test5xa";
 const DID_B = "did:plc:test5xb";
+// posts가 커지면(1,000만 행 넘게) did LIKE 앞부분 일치는 인덱스를 못 써 전체를 훑으므로, 테스트 did 목록으로 정확히 센다.
+const TEST_DIDS = [DID_A, DID_B];
 const S1 = 9000000000001;
 const S2 = 9000000000002;
 const S_OLD = 9000000000000;
@@ -134,7 +135,7 @@ async function readErrorsByRaw(tx: Tx, raw: string): Promise<ErrorRow[]> {
 }
 
 async function countPosts(tx: Tx | typeof db = db): Promise<number> {
-  const rows = await tx.select({ n: sql<string>`count(*)` }).from(posts).where(like(posts.did, `${DID_PREFIX}%`));
+  const rows = await tx.select({ n: sql<string>`count(*)` }).from(posts).where(inArray(posts.did, TEST_DIDS));
   return Number(rows[0]!.n);
 }
 
