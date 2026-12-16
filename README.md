@@ -150,15 +150,21 @@ bun run test
 .env.example             # 루트 .env 예시 (포트, 프론트와 백엔드가 같이 씀)
 backend/                 # 따로 설치·실행
 ├─ package.json, bun.lock, tsconfig.json, drizzle.config.ts, .env.example (비밀값)
+├─ db-setup.sql          # 다른 PC에서 같은 DB 만들기 (계정·DB·enum·테이블·인덱스·권한, 데이터 없음)
 ├─ src/
 │  ├─ index.ts           # 진입점: collector / collectors / api / recover 명령, 종료 처리
 │  ├─ config.ts          # 명령줄 인자·.env 값 읽기와 검사 (포트, --after-seq)
 │  ├─ supervisor.ts      # 감독 프로세스(bun run collectors): 수집기 띄우기·끄기, 관리 창구
 │  ├─ db/
-│  │  ├─ client.ts       # DB 연결 (수집기 계정, 조회 API 읽기 계정)
+│  │  ├─ client.ts       # DB 연결과 닫기 (수집기 계정, 조회 API 읽기 계정)
 │  │  └─ schema.ts       # posts, errors, enum, 인덱스
 │  ├─ collector/
-│  │  ├─ index.ts        # 수집기: 시작 지점, 재연결, Replay 전환, 상태(/status)
+│  │  ├─ index.ts        # 수집 루프: 시작 지점, 아카이브 단계·실시간 단계, 재연결
+│  │  ├─ batch.ts        # 이벤트 처리 함수, 묶음 처리 (200건 또는 100ms 한 트랜잭션)
+│  │  ├─ catch-up.ts     # 뒤처지면 앞선 위치로 건너뛰기
+│  │  ├─ reconnect.ts    # 거절 상태 코드 읽기, 재연결 대기 시간
+│  │  ├─ status.ts       # 수집기 상태 (GET /status 값)
+│  │  ├─ skip-summary.ts # 넘긴 이벤트 1분 요약
 │  │  ├─ jetstream.ts    # Jetstream v2 실시간 연결 (프레임 원문 확보)
 │  │  ├─ handle-event.ts # 판단 순서
 │  │  ├─ validate.ts     # 형식 검사와 오류 기록
@@ -166,8 +172,11 @@ backend/                 # 따로 설치·실행
 │  │  ├─ account.ts      # account 처리
 │  │  └─ replay.ts       # 아카이브(Replay)에서 받기
 │  └─ api/
-│     ├─ index.ts        # 조회 API 서버(GET /posts), 수집기 상태 서버(GET /status)
-│     └─ posts.ts        # GET /posts
+│     ├─ index.ts        # 조회 API 서버 (GET /posts)
+│     ├─ posts.ts        # GET /posts
+│     ├─ status-server.ts     # 수집기 상태 서버 (GET /status, POST /shutdown)
+│     ├─ supervisor-server.ts # 관리 창구 (수집기 목록·켜기·끄기)
+│     └─ http.ts         # 서버 공통 (JSON 404·오류 처리, 시작, 이 컴퓨터 요청 확인)
 └─ tests/                # 테스트 (T-01~T-16, 실행 설정 등), fixtures
 frontend/                # Vite + React + TS, 따로 설치·실행
 ├─ vite.config.ts        # 개발 서버 포트, /api 프록시, Tailwind
@@ -184,11 +193,16 @@ frontend/                # Vite + React + TS, 따로 설치·실행
    │  ├─ Author.tsx      # 작성자 [이름 · @핸들]
    │  ├─ Badge.tsx       # 배지
    │  ├─ Pager.tsx       # 번호 페이지 버튼
+   │  ├─ PostCard.tsx    # 검색 결과 카드 (작은 그림, 성인물 가리기)
+   │  ├─ MobilePostRow.tsx # 휴대폰 목록의 한 줄
+   │  ├─ CollectorRow.tsx # 상태 탭의 수집기 한 줄 (PC 표, 휴대폰 카드)
    │  ├─ BottomTabs.tsx  # 휴대폰 아래쪽 탭 바
    │  ├─ StatusSummary.tsx # 머리글 수집기 요약
    │  └─ ThemeToggle.tsx # 밝은·어두운 화면 토글
    ├─ hooks/
-   │  └─ usePagedPosts.ts # 20개씩 번호 페이지 (cursor로 받아 기억)
+   │  ├─ usePagedPosts.ts # 20개씩 번호 페이지 (cursor로 받아 기억)
+   │  ├─ useCollectorStatus.ts # 수집기 상태 5초마다 읽기, 관리 창구 목록
+   │  └─ useNow.ts       # 상대 시각용 현재 시각
    ├─ api/
    │  └─ backend.ts      # 조회 API·수집기 상태·관리 창구 요청
    ├─ bluesky/           # Bluesky 공개 API·CDN
@@ -199,6 +213,8 @@ frontend/                # Vite + React + TS, 따로 설치·실행
    └─ lib/               # 도우미
       ├─ format.ts       # 시각·문구·배지 색
       ├─ collectors.ts   # 수집기 상태 분류·집계
+      ├─ search.ts       # 검색 조건 (언어·기간 목록, API 조건 만들기, 검사, 요약)
+      ├─ future.ts       # 미래 글 보기 토글 (기억, until 계산)
       └─ tabs.ts         # 탭 목록
 ```
 
