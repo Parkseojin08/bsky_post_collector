@@ -1,6 +1,6 @@
 import { Jetstream, type RawEvent } from "@bsky/jetstream";
 import { decode, lexToJson } from "@atproto/lex";
-import { COLLECTION, toSdkHost, type JetstreamEvent, type JetstreamHandlers } from "./jetstream";
+import { COLLECTION, KINDS, toSdkHost, type JetstreamEvent, type JetstreamHandlers } from "./jetstream";
 
 // 7단계: 아카이브(Replay)에서 지난 이벤트를 받는다 (docs/dev-steps/7단계, 이벤트 처리 명세서 1장).
 // SDK의 snapshot()으로 afterSeq 다음부터 아카이브 끝(sealed tip)까지 받고, 그 뒤는 실시간 수집(runCollector)이 이어 받는다.
@@ -10,7 +10,6 @@ import { COLLECTION, toSdkHost, type JetstreamEvent, type JetstreamHandlers } fr
 // 아카이브에는 이벤트 하나의 원문이 따로 없으므로(블록 단위로 압축된 CBOR), errors.raw에는 실시간 프레임과 같은 모양의 JSON을
 // 다시 만들어 넣는다 (7단계 판단 3). 실제 원문이 아니라 다시 만든 값이다.
 
-const KINDS = ["commit", "account"] as const;
 const PAYLOAD_TYPE = "network.bsky.jetstream.subscribeEvents#";
 
 /**

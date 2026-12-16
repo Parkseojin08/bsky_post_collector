@@ -6,14 +6,9 @@ import { encode } from "@atproto/lex";
 import { TransactionRollbackError, eq, inArray, like, sql } from "drizzle-orm";
 import { closeDb, db } from "../src/db/client";
 import { errors, posts, type ErrorRow, type Post } from "../src/db/schema";
-import {
-  StatusTracker,
-  createHandlers,
-  loadStartSeq,
-  runCollector,
-  type CollectorStatus,
-  type CollectorStop,
-} from "../src/collector/index";
+import { loadStartSeq, runCollector, type CollectorStop } from "../src/collector/index";
+import { createHandlers } from "../src/collector/batch";
+import { StatusTracker, type CollectorStatus } from "../src/collector/status";
 import { fromArchive, runArchive, type ArchiveOptions } from "../src/collector/replay";
 import type { Db } from "../src/collector/handle-event";
 

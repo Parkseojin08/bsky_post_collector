@@ -37,7 +37,7 @@ export const isPort = (n: number) => Number.isInteger(n) && n > 0 && n <= 65535;
 /** .env의 포트 값. 없거나 잘못되면 예외. */
 export function readPort(name: string, env: Env = process.env): number {
   const port = Number(env[name]);
-  if (!Number.isInteger(port) || port <= 0) {
+  if (!isPort(port)) {
     throw new Error(`${name}가 올바르지 않습니다 (.env 확인)`);
   }
   return port;

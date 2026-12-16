@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { and, eq, sql, type SQL } from "drizzle-orm";
 import type { db as Database } from "../db/client";
 import { parseDatetime } from "../collector/validate";
-import { posts } from "../db/schema";
+import { posts, postStatus, postType } from "../db/schema";
 
 // GET /posts (6단계, 백엔드 API 설계서 2~4장).
 // uri가 있으면 단건, 없으면 목록. 정렬은 created_at 최신순, 같으면 uri 순. seq는 응답에 넣지 않는다.
@@ -20,8 +20,9 @@ export type Db = Pick<typeof Database, "select">;
 
 const LIMIT_DEFAULT = 50;
 const LIMIT_MAX = 100;
-const STATUSES = ["existing", "delete", "account_deleted"] as const;
-const TYPES = ["create", "update", "delete"] as const;
+// status·type으로 받을 수 있는 값은 DB enum(db/schema.ts)과 같다. enum이 바뀌면 여기도 따라 바뀐다.
+const STATUSES = postStatus.enumValues;
+const TYPES = postType.enumValues;
 const Q_MAX = 100;
 const LANG_RE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8}){0,3}$/;
 

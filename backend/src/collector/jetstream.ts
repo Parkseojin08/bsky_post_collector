@@ -15,7 +15,8 @@ import {
 // 이 전제는 live에만 맞다. replay/snapshot(7단계)에는 쓸 수 없다. SDK를 올리면 가짜 transport 테스트로 다시 확인한다.
 
 export const COLLECTION = "app.bsky.feed.post";
-const KINDS = ["commit", "account"] as const;
+/** 받는 이벤트 종류 (실시간과 아카이브가 같이 쓴다). */
+export const KINDS = ["commit", "account"] as const;
 
 export type JetstreamEvent = RawEvent;
 

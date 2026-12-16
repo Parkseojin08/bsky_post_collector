@@ -21,6 +21,8 @@ export const REASON = {
 /** db 또는 트랜잭션 (테스트는 트랜잭션 안에서 실행하고 롤백한다). */
 export type Db = Pick<typeof Database, "insert">;
 
+// Jetstream commit의 operation 값 (데이터 형식 분석서). DB의 post_type enum과 값은 같지만 뜻이 달라(받은 이벤트 vs 마지막으로 반영한 이벤트)
+// 따로 둔다. errors.type은 이 값을 그대로 쓴다.
 const OPERATIONS = ["create", "update", "delete"] as const;
 type Operation = (typeof OPERATIONS)[number];
 

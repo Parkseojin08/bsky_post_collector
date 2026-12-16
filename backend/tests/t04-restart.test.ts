@@ -5,7 +5,8 @@ import type { LiveTransport } from "@bsky/jetstream";
 import { TransactionRollbackError, eq, inArray, like, sql } from "drizzle-orm";
 import { closeDb, db } from "../src/db/client";
 import { errors, posts, type ErrorRow, type Post } from "../src/db/schema";
-import { backoffMs, loadStartSeq, rejectionStatus, runCollector, type CollectorStop } from "../src/collector/index";
+import { loadStartSeq, runCollector, type CollectorStop } from "../src/collector/index";
+import { backoffMs, rejectionStatus } from "../src/collector/reconnect";
 import type { Db } from "../src/collector/handle-event";
 
 // 5단계 재시작: T-04 (테스트 기획서) + 5단계 확인 항목

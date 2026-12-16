@@ -71,8 +71,8 @@ describe("readPort: .env 포트", () => {
     expect(readPort("PORT_BACKEND", { PORT_BACKEND: "3000" })).toBe(3000);
   });
 
-  test("없거나 숫자가 아니거나 0 이하면 예외", () => {
-    for (const env of [{}, { PORT_BACKEND: "" }, { PORT_BACKEND: "abc" }, { PORT_BACKEND: "0" }, { PORT_BACKEND: "-1" }, { PORT_BACKEND: "3000.5" }]) {
+  test("없거나 숫자가 아니거나 1~65535 밖이면 예외", () => {
+    for (const env of [{}, { PORT_BACKEND: "" }, { PORT_BACKEND: "abc" }, { PORT_BACKEND: "0" }, { PORT_BACKEND: "-1" }, { PORT_BACKEND: "3000.5" }, { PORT_BACKEND: "65536" }]) {
       expect(() => readPort("PORT_BACKEND", env)).toThrow("PORT_BACKEND가 올바르지 않습니다");
     }
   });

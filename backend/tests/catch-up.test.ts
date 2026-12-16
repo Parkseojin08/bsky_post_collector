@@ -3,7 +3,8 @@ import type { LiveTransport } from "@bsky/jetstream";
 import { TransactionRollbackError, eq, sql } from "drizzle-orm";
 import { closeDb, db } from "../src/db/client";
 import { posts } from "../src/db/schema";
-import { runCollector, type CatchUpOptions } from "../src/collector/index";
+import { runCollector } from "../src/collector/index";
+import type { CatchUpOptions } from "../src/collector/catch-up";
 
 // 뒤처지면 앞선 위치로 건너뛰기 (CLAUDE.md 건너뛰기 결정, A안): 테스트 기획서 T-01~T-16 밖의 추가 테스트.
 // 기대값 근거: src/collector/index.ts runCollector의 catchUp

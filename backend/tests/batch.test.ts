@@ -4,7 +4,7 @@ import { TransactionRollbackError, eq, sql } from "drizzle-orm";
 import { closeDb, db } from "../src/db/client";
 import { errors, posts } from "../src/db/schema";
 import { runJetstream, type JetstreamEvent } from "../src/collector/jetstream";
-import { createHandlers } from "../src/collector/index";
+import { createHandlers } from "../src/collector/batch";
 import type { Db } from "../src/collector/handle-event";
 
 // 묶음 처리 (CLAUDE.md "묶음 처리" 결정): 테스트 기획서 T-01~T-16 밖의 추가 테스트.

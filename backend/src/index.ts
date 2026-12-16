@@ -1,8 +1,10 @@
 import type { Server } from "node:http";
-import { checkDbConnection, closeDb, db, openReadDb } from "./db/client";
+import { checkDbConnection, closeAllDb, db, openReadDb } from "./db/client";
 import { posts } from "./db/schema";
-import { collectorStatus, startCollector } from "./collector/index";
-import { startApi, startStatusServer } from "./api/index";
+import { startCollector } from "./collector/index";
+import { collectorStatus } from "./collector/status";
+import { startApi } from "./api/index";
+import { startStatusServer } from "./api/status-server";
 import { runSupervisor, stopSupervisor } from "./supervisor";
 import { collectorPort, parseMode, readCollectorPorts, readPort, readSupervisorPort } from "./config";
 
@@ -25,8 +27,6 @@ let shuttingDown = false;
 /** 감독 프로세스(bun run collectors)로 실행 중인지 */
 let supervising = false;
 let collectorDone: Promise<void> | undefined;
-let collectorDbOpen = false;
-let readDb: ReturnType<typeof openReadDb> | undefined;
 const collectorAbort = new AbortController();
 
 async function main(): Promise<void> {
@@ -43,7 +43,7 @@ async function main(): Promise<void> {
   if (mode.kind === "api") {
     // 조회 API는 posts에 SELECT만 있는 별도 계정으로 접속한다 (백엔드 API 설계서).
     const port = readPort("PORT_BACKEND");
-    readDb = openReadDb();
+    const readDb = openReadDb();
     await readDb.check();
     console.log("[db] 접속 성공 (조회 API 읽기 계정)");
     server = await startApi(port, { db: readDb.db });
@@ -51,7 +51,6 @@ async function main(): Promise<void> {
   }
 
   const port = collectorPort(process.argv.slice(2));
-  collectorDbOpen = true;
   await checkDbConnection();
   if (mode.afterSeq !== undefined) {
     // 이미 데이터가 있으면 모든 글이 "이미 있는 행에 create"로 errors에 쌓이므로 시작하지 않는다.
@@ -76,11 +75,6 @@ async function main(): Promise<void> {
   collectorDone = startCollector(collectorAbort.signal, mode.afterSeq);
 }
 
-async function closeConnections(): Promise<void> {
-  if (collectorDbOpen) await closeDb().catch((error) => console.error("[db] 연결 닫기 실패:", error));
-  await readDb?.close().catch((error) => console.error("[db] 읽기 연결 닫기 실패:", error));
-}
-
 // 종료 순서: 수집기 중지 → 서버 닫기 → DB 연결 닫기
 async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return;
@@ -99,7 +93,7 @@ async function shutdown(signal: string): Promise<void> {
   if (server) {
     await new Promise<void>((resolve) => server!.close(() => resolve()));
   }
-  await closeConnections();
+  await closeAllDb();
   process.exit(0);
 }
 
@@ -108,6 +102,6 @@ process.on("SIGTERM", () => void shutdown("SIGTERM"));
 
 main().catch(async (error) => {
   console.error("[main] 시작 실패:", error);
-  await closeConnections();
+  await closeAllDb();
   process.exit(1);
 });

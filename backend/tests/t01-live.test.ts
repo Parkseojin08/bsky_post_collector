@@ -6,7 +6,7 @@ import { TransactionRollbackError, eq, inArray, like, sql } from "drizzle-orm";
 import { closeDb, db } from "../src/db/client";
 import { errors, posts, type ErrorRow, type Post } from "../src/db/schema";
 import { runJetstream } from "../src/collector/jetstream";
-import { createHandlers } from "../src/collector/index";
+import { createHandlers } from "../src/collector/batch";
 import { SERVER_ERROR_REASON_PREFIX } from "../src/collector/handle-event";
 
 // 4-4 실시간 연결에 붙이기: T-01 (테스트 기획서) + 4-4 확인 항목

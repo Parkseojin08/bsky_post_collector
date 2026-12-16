@@ -5,8 +5,10 @@ import { join } from "node:path";
 import { TransactionRollbackError, inArray, sql } from "drizzle-orm";
 import { closeDb, db } from "../src/db/client";
 import { posts } from "../src/db/schema";
-import { createApp, createStatusApp, createSupervisorApp, type ManagedCollector } from "../src/api/index";
-import { StatusTracker, type CollectorStatus } from "../src/collector/index";
+import { createApp } from "../src/api/index";
+import { createStatusApp } from "../src/api/status-server";
+import { createSupervisorApp, type ManagedCollector } from "../src/api/supervisor-server";
+import { StatusTracker, type CollectorStatus } from "../src/collector/status";
 
 // 6단계 조회 API: T-02, T-03 (테스트 기획서) + 6단계 확인 항목
 // 완료 기준 T-02: "목록 조회 API 호출 -> 저장된 게시글 목록 반환"

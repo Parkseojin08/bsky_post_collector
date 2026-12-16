@@ -1,6 +1,6 @@
 import type { Server } from "node:http";
 import { join } from "node:path";
-import { startSupervisorServer } from "./api/index";
+import { startSupervisorServer } from "./api/supervisor-server";
 
 // 감독 프로세스 (bun run collectors): PORT_COLLECTORS의 포트마다 수집기 프로세스(collector --port N)를 하나씩 띄운다.
 // 출력은 줄마다 [포트]를 붙여 한 터미널에 모은다. 관리 창구 포트가 있으면 목록·켜기·끄기를 이 컴퓨터에서만 열어

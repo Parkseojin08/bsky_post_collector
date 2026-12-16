@@ -6,7 +6,8 @@ import { TransactionRollbackError, eq, sql } from "drizzle-orm";
 import { closeDb, db } from "../src/db/client";
 import { errors, posts } from "../src/db/schema";
 import { runJetstream, type JetstreamEvent } from "../src/collector/jetstream";
-import { SkipSummary, createHandlers } from "../src/collector/index";
+import { createHandlers } from "../src/collector/batch";
+import { SkipSummary } from "../src/collector/skip-summary";
 
 // 넘긴 이벤트 요약 (CLAUDE.md "7단계 이후 결정 (errors 범위, B안)"): 테스트 기획서 T-01~T-16 밖의 추가 테스트.
 // 기대값 근거: src/collector/index.ts SkipSummary (1분마다 이유별 건수를 "[collector] 넘긴 이벤트: 이유 n, ..." 한 줄로),
