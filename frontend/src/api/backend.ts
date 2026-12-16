@@ -1,8 +1,11 @@
 // 조회 API 클라이언트 (docs/벡엔드 API 설계서). 요청은 /api/* 로 보내고, Vite 개발 서버가 백엔드로 넘긴다.
 // 응답 타입은 backend/src/api/posts.ts, backend/src/collector/index.ts(CollectorStatus)와 같다.
 
-export type PostType = "create" | "update" | "delete";
-export type PostStatus = "existing" | "delete" | "account_deleted";
+/** 글의 type·status 값 (백엔드 DB enum과 같음). 목록 탭의 필터 선택지로도 쓴다. */
+export const POST_TYPES = ["create", "update", "delete"] as const;
+export const POST_STATUSES = ["existing", "delete", "account_deleted"] as const;
+export type PostType = (typeof POST_TYPES)[number];
+export type PostStatus = (typeof POST_STATUSES)[number];
 
 /** 게시글 항목 (API 설계서 3장). seq는 응답에 없다. 시각은 ISO 문자열. */
 export interface Post {
