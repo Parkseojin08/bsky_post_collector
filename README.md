@@ -151,7 +151,9 @@ bun run test
 backend/                 # 따로 설치·실행
 ├─ package.json, bun.lock, tsconfig.json, drizzle.config.ts, .env.example (비밀값)
 ├─ src/
-│  ├─ index.ts           # 진입점: collector / api / recover 명령, 종료 처리
+│  ├─ index.ts           # 진입점: collector / collectors / api / recover 명령, 종료 처리
+│  ├─ config.ts          # 명령줄 인자·.env 값 읽기와 검사 (포트, --after-seq)
+│  ├─ supervisor.ts      # 감독 프로세스(bun run collectors): 수집기 띄우기·끄기, 관리 창구
 │  ├─ db/
 │  │  ├─ client.ts       # DB 연결 (수집기 계정, 조회 API 읽기 계정)
 │  │  └─ schema.ts       # posts, errors, enum, 인덱스
@@ -166,7 +168,7 @@ backend/                 # 따로 설치·실행
 │  └─ api/
 │     ├─ index.ts        # 조회 API 서버(GET /posts), 수집기 상태 서버(GET /status)
 │     └─ posts.ts        # GET /posts
-└─ tests/                # 테스트 (T-01~T-16), fixtures
+└─ tests/                # 테스트 (T-01~T-16, 실행 설정 등), fixtures
 frontend/                # Vite + React + TS, 따로 설치·실행
 ├─ vite.config.ts        # 개발 서버 포트, /api 프록시, Tailwind
 └─ src/
