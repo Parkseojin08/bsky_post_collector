@@ -10,8 +10,8 @@ export interface CatchUpOptions {
   intervalMs: number;
 }
 
-/** 수집기가 쓰는 건너뛰기 설정: seq 차이 50만, 30초마다 확인. */
-export const COLLECTOR_CATCH_UP: CatchUpOptions = { maxGap: 500_000, intervalMs: 30_000 };
+/** 수집기가 쓰는 건너뛰기 설정: seq 차이 5만, 30초마다 확인 (실시간·아카이브 단계 모두). */
+export const COLLECTOR_CATCH_UP: CatchUpOptions = { maxGap: 50_000, intervalMs: 30_000 };
 
 export interface CatchUpCheck {
   /** 내가 지금 넘겨받은 seq (아직 없으면 연결 시작 seq, 그것도 없으면 undefined) */

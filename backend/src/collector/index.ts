@@ -129,20 +129,47 @@ async function replayStep(loop: Loop): Promise<Step> {
   const replayFrom = state.replayFrom!;
   status?.phase("replay");
   console.log(`[replay] seq ${replayFrom} 다음부터 아카이브에서 받는다`);
+  // 이 아카이브 받기만 끊는 신호 (건너뛰기). 수집 중지(signal)도 그대로 따른다.
+  const archiveConnection = new AbortController();
+  const stopArchive = () => archiveConnection.abort();
+  signal?.addEventListener("abort", stopArchive, { once: true });
+  // 이 아카이브에서 마지막으로 넘겨받은 seq (없으면 시작 seq)
+  let lastArchived: number | undefined;
+  let jumpTo: number | undefined;
+  const stopCatchUp = options.catchUp
+    ? startCatchUpCheck(options.catchUp, {
+        current: () => lastArchived ?? replayFrom,
+        leader: () => loadStartSeq(db),
+        onJump: (leader, mine) => {
+          jumpTo = leader;
+          console.warn(`[replay] 앞선 위치보다 seq ${leader - mine} 뒤처져 건너뜀 (seq ${mine} → ${leader})`);
+          archiveConnection.abort();
+        },
+      })
+    : undefined;
+  // 건너뛰기로 끊겼으면 앞선 위치(posts 최대 seq)부터 아카이브를 다시 받는다 (기다리지 않는다).
+  const resumeAtLeader = (): Step => {
+    state.replayFrom = jumpTo;
+    state.archiveFailures = 0;
+    state.attempt = 0;
+    return "next";
+  };
   try {
     const lastSeq = await loop.archive({
       url,
       apiKey: options.apiKey ?? "",
       afterSeq: replayFrom,
-      signal,
+      signal: archiveConnection.signal,
       onEvent: async (event, raw, receivedAt) => {
         await handlers.onEvent(event, raw, receivedAt);
+        lastArchived = event.seq;
         status?.processed(event.seq, new Date(), event.time);
       },
       onProgress: (count, seq) => console.log(`[replay] ${count}건 처리 (seq ${seq})`),
     });
     await handlers.drain();
     if (signal?.aborted) return loop.stopWith("aborted");
+    if (jumpTo !== undefined) return resumeAtLeader();
     state.archiveProgressed = lastSeq > replayFrom;
     state.archiveFailures = 0;
     console.log(`[replay] 아카이브 끝까지 받음 (마지막 seq ${lastSeq}). 실시간 연결로 넘어간다`);
@@ -153,6 +180,7 @@ async function replayStep(loop: Loop): Promise<Step> {
   } catch (error) {
     if (signal?.aborted) return loop.stopWith("aborted");
     await handlers.drain();
+    if (jumpTo !== undefined) return resumeAtLeader(); // 건너뛰기로 끊긴 오류는 오류로 치지 않는다
     // 아카이브가 4xx로 거절(키 오류 등)하면 다시 해도 같으므로 멈춘다 (7단계, Claude가 정함·사용자 위임).
     const rejected = archiveRejectStatus(error);
     if (rejected !== undefined) {
@@ -176,6 +204,9 @@ async function replayStep(loop: Loop): Promise<Step> {
     status?.phase("reconnecting");
     await sleep(wait, signal);
     return "next";
+  } finally {
+    stopCatchUp?.();
+    signal?.removeEventListener("abort", stopArchive);
   }
 }
 

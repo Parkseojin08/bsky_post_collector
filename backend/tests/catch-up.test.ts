@@ -103,6 +103,45 @@ async function scenario(tx: Tx, lead: number, catchUp: CatchUpOptions | undefine
   return { stop, cursors };
 }
 
+/**
+ * 아카이브 받기 중 건너뛰기: 첫 아카이브는 MINE에서 시작해 "앞선 수집기"가 MINE+lead인 행을 쓴 뒤 중지될 때까지 기다린다.
+ * 두 번째 아카이브(건너뛰기 뒤)가 열리면 시작 seq를 기록하고 수집을 멈춘다. 실시간 연결은 열리면 안 된다.
+ */
+async function replayScenario(tx: Tx, lead: number, catchUp: CatchUpOptions) {
+  const controller = new AbortController();
+  const archiveFrom: number[] = [];
+  const stop = await runCollector({
+    db: tx,
+    url: "wss://jetstream.example",
+    signal: controller.signal,
+    transport: () => {
+      throw new Error("아카이브 단계에서 실시간 연결을 열면 안 된다");
+    },
+    replayAfterSeq: MINE,
+    catchUp,
+    archive: async ({ afterSeq, signal }) => {
+      archiveFrom.push(afterSeq);
+      if (archiveFrom.length === 1) {
+        await sleep(300);
+        await tx.insert(posts).values({
+          uri: uri("leader-replay"),
+          did: DID,
+          record: { $type: "app.bsky.feed.post", text: "앞선 수집기", createdAt: "2026-12-07T07:00:00.000Z" },
+          createdAt: new Date("2026-12-07T07:00:00.000Z"),
+          seq: MINE + lead,
+          type: "create",
+          status: "existing",
+        });
+        for (let i = 0; i < 20 && !signal?.aborted; i++) await sleep(50);
+        return afterSeq;
+      }
+      controller.abort();
+      return afterSeq;
+    },
+  });
+  return { stop, archiveFrom };
+}
+
 async function countPosts(tx: Tx | typeof db = db): Promise<number> {
   const rows = await tx.select({ n: sql<string>`count(*)` }).from(posts).where(eq(posts.did, DID));
   return Number(rows[0]!.n);
@@ -135,6 +174,14 @@ describe("뒤처지면 앞선 위치로 건너뛰기", () => {
     const res = await inRollback((tx) => scenario(tx, 600_000, undefined));
     expect(res.stop).toBe("aborted");
     expect(res.cursors).toHaveLength(1);
+  });
+});
+
+describe("아카이브 받는 중에도 건너뛰기", () => {
+  test("아카이브 받는 중 앞선 위치가 maxGap 넘게 앞서면 아카이브를 끊고 그 seq부터 다시 받는다", async () => {
+    const res = await inRollback((tx) => replayScenario(tx, 600_000, { maxGap: 500_000, intervalMs: 100 }));
+    expect(res.stop).toBe("aborted");
+    expect(res.archiveFrom).toEqual([MINE, MINE + 600_000]);
   });
 });
 
