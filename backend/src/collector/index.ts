@@ -6,7 +6,7 @@ import { COLLECTOR_BATCH, createHandlers, type BatchOptions } from "./batch";
 import { COLLECTOR_CATCH_UP, startCatchUpCheck, type CatchUpOptions } from "./catch-up";
 import type { Db } from "./handle-event";
 import { runJetstream, toSdkHost } from "./jetstream";
-import { ARCHIVE_MAX_FAILURES, archiveRejectStatus, backoffMs, rejectionStatus, sleep } from "./reconnect";
+import { ARCHIVE_GIVE_UP_MS, archiveRejectStatus, backoffMs, rejectionStatus, sleep } from "./reconnect";
 import { runArchive, type ArchiveOptions } from "./replay";
 import { SkipSummary } from "./skip-summary";
 import { collectorStatus, type StatusTracker } from "./status";
@@ -50,6 +50,8 @@ export interface CollectorOptions {
   batch?: BatchOptions;
   /** 뒤처지면 앞선 위치로 건너뛰기. 없으면 하지 않는다 (startCollector는 COLLECTOR_CATCH_UP을 넘긴다). */
   catchUp?: CatchUpOptions;
+  /** 아카이브가 같은 지점에서 이만큼(ms) 실패를 이어 가면 멈춘다. 테스트에서 줄일 때만. 기본은 ARCHIVE_GIVE_UP_MS(10분). */
+  archiveGiveUpMs?: number;
 }
 
 /** 수집 루프가 단계를 넘나들며 이어 가는 값. */
@@ -62,8 +64,10 @@ interface LoopState {
   liveCursor: number | undefined;
   /** 직전 아카이브가 앞으로 나아갔는지 (아카이브 직후 400이 또 오면 다시 받을지 멈출지 판단) */
   archiveProgressed: boolean;
-  /** 같은 지점에서 아카이브가 연속으로 실패한 횟수 */
+  /** 같은 지점에서 아카이브가 연속으로 실패한 횟수 (로그용) */
   archiveFailures: number;
+  /** 같은 지점에서 처음 실패한 시각 (Date.now()). 실패 중이 아니면 undefined */
+  archiveFailingSince: number | undefined;
   /** 실시간 연결 번호 (transport에 넘김) */
   liveConnection: number;
 }
@@ -98,6 +102,7 @@ export async function runCollector(options: CollectorOptions): Promise<Collector
       liveCursor: undefined,
       archiveProgressed: false,
       archiveFailures: 0,
+      archiveFailingSince: undefined,
       liveConnection: 0,
     },
     stopWith: (stop, statusCode = null) => {
@@ -151,6 +156,7 @@ async function replayStep(loop: Loop): Promise<Step> {
   const resumeAtLeader = (): Step => {
     state.replayFrom = jumpTo;
     state.archiveFailures = 0;
+    state.archiveFailingSince = undefined;
     state.attempt = 0;
     return "next";
   };
@@ -172,6 +178,7 @@ async function replayStep(loop: Loop): Promise<Step> {
     if (jumpTo !== undefined) return resumeAtLeader();
     state.archiveProgressed = lastSeq > replayFrom;
     state.archiveFailures = 0;
+    state.archiveFailingSince = undefined;
     console.log(`[replay] 아카이브 끝까지 받음 (마지막 seq ${lastSeq}). 실시간 연결로 넘어간다`);
     state.liveCursor = lastSeq;
     state.replayFrom = undefined;
@@ -192,10 +199,20 @@ async function replayStep(loop: Loop): Promise<Step> {
     const before: number = replayFrom;
     const next: number = (await loadStartSeq(db).catch(() => undefined)) ?? before;
     state.replayFrom = next;
-    // 앞으로 나아가지 못한 채 같은 곳에서 계속 실패하면(깨진 블록 등) 멈춘다.
-    state.archiveFailures = next > before ? 1 : state.archiveFailures + 1;
-    if (state.archiveFailures >= ARCHIVE_MAX_FAILURES) {
-      console.error(`[replay] 같은 지점(seq ${next})에서 ${state.archiveFailures}번 연속 실패. 수집을 멈춘다.`);
+    // 앞으로 나아가지 못한 채 같은 곳에서 ARCHIVE_GIVE_UP_MS(10분) 넘게 실패를 이어 가면(깨진 블록 등) 멈춘다.
+    // 그보다 짧은 장애(네트워크·아카이브 쪽 잠깐의 오류)는 최대 60초 간격으로 계속 다시 시도해 넘긴다.
+    const now = Date.now();
+    if (next > before || state.archiveFailingSince === undefined) {
+      state.archiveFailures = 1;
+      state.archiveFailingSince = now;
+    } else {
+      state.archiveFailures += 1;
+    }
+    const failingMs = now - state.archiveFailingSince;
+    if (failingMs >= (options.archiveGiveUpMs ?? ARCHIVE_GIVE_UP_MS)) {
+      console.error(
+        `[replay] 같은 지점(seq ${next})에서 ${Math.round(failingMs / 1000)}초 동안 ${state.archiveFailures}번 연속 실패. 수집을 멈춘다.`,
+      );
       return loop.stopWith("error");
     }
     if (next > before) state.attempt = 0;

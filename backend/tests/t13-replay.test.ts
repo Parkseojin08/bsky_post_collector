@@ -124,6 +124,8 @@ async function runWithScripts(
     archive?: (options: ArchiveOptions) => Promise<number>;
     status?: StatusTracker;
     backoff?: (attempt: number) => number;
+    /** 같은 지점 실패를 이만큼(ms) 이어 가면 멈춤. 테스트 기본 2초 (실제는 10분) */
+    archiveGiveUpMs?: number;
   } = {},
 ): Promise<{ stop: CollectorStop; connections: Connection[] }> {
   const controller = new AbortController();
@@ -152,6 +154,7 @@ async function runWithScripts(
     replayAfterSeq: opts.replayAfterSeq,
     archive: opts.archive,
     status: opts.status,
+    archiveGiveUpMs: opts.archiveGiveUpMs ?? 2000,
   });
   return { stop, connections };
 }
@@ -408,19 +411,44 @@ describe("7단계 Replay (runCollector)", () => {
     expect(res.stop).toBe("rejected");
   });
 
-  test("T-13 (5d) 아카이브가 나아가지 못한 채 같은 지점에서 5번 연속 실패하면 error로 멈춘다", async () => {
+  // 2026-12-17 규칙 변경: 같은 지점에서 '5번 연속 실패'가 아니라 '정한 시간(실제 10분) 넘게 실패를 이어 가면' 멈춘다.
+  test("T-13 (5d) 아카이브가 나아가지 못한 채 같은 지점에서 정한 시간 넘게 실패를 이어 가면 error로 멈춘다", async () => {
     const calls: number[] = [];
     const fakeDb = { select: () => ({ from: async () => [{ max: null }] }) } as unknown as Db;
+    const started = Date.now();
     const res = await runWithScripts(fakeDb, [sendThenAbort([])], {
       apiKey: "test-key",
       replayAfterSeq: 123,
+      backoff: () => 20,
+      archiveGiveUpMs: 150,
       archive: async (options: ArchiveOptions) => {
         calls.push(options.afterSeq);
         throw new Error("archive down (test7x)");
       },
     });
-    expect(calls).toEqual([123, 123, 123, 123, 123]);
     expect(res.stop).toBe("error");
+    expect(calls.length).toBeGreaterThanOrEqual(2);
+    expect(calls.every((s) => s === 123)).toBe(true);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(150);
+  });
+
+  test("T-13 (5e) 정한 시간 안이면 5번 넘게 실패해도 멈추지 않고 다시 시도해 이어 받는다", async () => {
+    const calls: number[] = [];
+    const fakeDb = { select: () => ({ from: async () => [{ max: null }] }) } as unknown as Db;
+    const res = await runWithScripts(fakeDb, [sendThenAbort([])], {
+      apiKey: "test-key",
+      replayAfterSeq: 123,
+      archiveGiveUpMs: 60_000,
+      archive: async (options: ArchiveOptions) => {
+        calls.push(options.afterSeq);
+        if (calls.length <= 7) throw new Error("archive down (test7x)");
+        return options.afterSeq;
+      },
+    });
+    // 7번 실패 뒤 8번째에 받고, 실시간 연결로 넘어간 뒤 중지된다
+    expect(calls).toEqual([123, 123, 123, 123, 123, 123, 123, 123]);
+    expect(res.connections).toHaveLength(1);
+    expect(res.stop).toBe("aborted");
   });
 
   test("T-13 (6) 400 + apiKey 없음: archive를 부르지 않고 cursor_too_old", async () => {

@@ -25,8 +25,8 @@ export function rejectionStatus(error: unknown): number | undefined {
   return undefined;
 }
 
-/** 아카이브(Replay)가 같은 지점에서 이만큼 연속으로 실패하면 멈춘다 (7단계, Claude가 정함·사용자 위임). */
-export const ARCHIVE_MAX_FAILURES = 5;
+/** 아카이브(Replay)가 나아가지 못한 채 같은 지점에서 이만큼(10분) 실패를 이어 가면 멈춘다 (2026-12-17 사용자 승인. 이전: 5번 연속 실패). */
+export const ARCHIVE_GIVE_UP_MS = 10 * 60_000;
 
 /**
  * 아카이브 요청이 4xx로 거절된 상태 코드 (예: 키 오류 401, XrpcAuthenticationError.status). 없으면 undefined.
