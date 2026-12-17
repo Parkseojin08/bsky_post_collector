@@ -26,16 +26,16 @@ export function Pager({ paged }: { paged: PagedPosts }) {
     goTo(target);
     window.scrollTo({ top: 0 });
   };
-  const base = "flex h-9 min-w-9 items-center justify-center rounded-md px-2 text-sm tabular-nums";
+  const base = "flex h-9 min-w-9 items-center justify-center rounded-full px-2 text-[14px] tabular-nums";
 
   return (
-    <nav aria-label="페이지" className="flex items-center justify-center gap-1">
+    <nav aria-label="페이지" className="flex items-center justify-center gap-1 pt-2">
       <button
         type="button"
         aria-label="이전 페이지"
         disabled={page === 0 || loading !== null}
         onClick={() => go(page - 1)}
-        className={`${base} text-zinc-600 hover:bg-zinc-100 disabled:text-zinc-300`}
+        className={`${base} text-ink-2 hover:bg-surface disabled:text-line`}
       >
         ‹
       </button>
@@ -46,18 +46,18 @@ export function Pager({ paged }: { paged: PagedPosts }) {
           aria-current={n === page ? "page" : undefined}
           disabled={loading !== null && n !== page}
           onClick={() => n !== page && go(n)}
-          className={`${base} ${n === page ? "bg-zinc-900 font-semibold text-white" : "text-zinc-700 hover:bg-zinc-100"}`}
+          className={`${base} ${n === page ? "bg-ink font-semibold text-canvas" : "text-ink-2 hover:bg-surface"}`}
         >
           {n + 1}
         </button>
       ))}
-      {more && <span className="px-1 text-zinc-400">…</span>}
+      {more && <span className="px-1 text-mist">…</span>}
       <button
         type="button"
         aria-label="다음 페이지"
         disabled={!canNext || loading !== null}
         onClick={() => go(page + 1)}
-        className={`${base} text-zinc-600 hover:bg-zinc-100 disabled:text-zinc-300`}
+        className={`${base} text-ink-2 hover:bg-surface disabled:text-line`}
       >
         ›
       </button>

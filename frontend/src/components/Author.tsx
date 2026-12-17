@@ -8,7 +8,7 @@ export function Author({ did, avatar = true }: { did: string; avatar?: boolean }
   const profile = useProfile(did);
   if (!profile) {
     return (
-      <span title={did} className={`truncate font-mono text-xs ${profile === undefined ? "text-zinc-400" : ""}`}>
+      <span title={did} className={`truncate font-mono text-[12px] ${profile === undefined ? "text-mist" : "text-ink-2"}`}>
         {did}
       </span>
     );
@@ -16,14 +16,17 @@ export function Author({ did, avatar = true }: { did: string; avatar?: boolean }
   const handle = shownHandle(profile);
   const name = profile.displayName;
   return (
-    <span title={did} className="flex min-w-0 items-center gap-1.5">
-      {avatar && profile.avatar && (
-        <img src={profile.avatar} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-5 w-5 shrink-0 rounded-full bg-zinc-200 object-cover" />
-      )}
+    <span title={did} className="flex min-w-0 items-center gap-2">
+      {avatar &&
+        (profile.avatar ? (
+          <img src={profile.avatar} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-6 w-6 shrink-0 rounded-full bg-quiet-soft object-cover" />
+        ) : (
+          <span aria-hidden className="h-6 w-6 shrink-0 rounded-full bg-quiet-soft" />
+        ))}
       <span className="truncate">
-        {name && <span className="font-medium text-zinc-900">{name}</span>}
-        {name && <span className="text-zinc-400"> · </span>}
-        <span className="text-zinc-500">{handle ?? did}</span>
+        {name && <span className="font-semibold text-ink">{name}</span>}
+        {name && <span className="text-mist"> </span>}
+        <span className="text-mist">{handle ?? did}</span>
       </span>
     </span>
   );

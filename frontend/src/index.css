@@ -1,95 +1,79 @@
 @import "tailwindcss";
 
 /*
- * 디자인 토큰. 컴포넌트가 쓰는 zinc(회색)·sky(파랑) 색표를 이 화면의 색으로 바꿔 전체에 한 번에 적용한다.
- * - zinc → 남색 잉크 계열 (글자·선·바탕). 900 = 잉크 #16233F, 50 = 바탕 #F4F7FB
- * - sky → 스트림 파랑 (링크·선택). 600 = #1F6FEB
- * 상태색은 Tailwind 기본(emerald 수집 중, amber 늦음, rose 멈춤)을 그대로 쓴다.
- * 글꼴: Pretendard (index.html에서 불러옴). 숫자는 tabular-nums로 자리를 맞춘다.
+ * 디자인 토큰 "수평선". 화면은 하늘 관측 기록처럼: 차가운 안개색 바탕, 잉크색 글자, 나비 파랑 하나.
+ * 뜨거운 색(ember)은 '뒤처짐'에만 쓴다 (실시간보다 늦음, 건너뛰는 선).
+ * - canvas: 페이지 바탕 / surface: 패널 / raised: 입력칸
+ * - ink: 본문 글자 / ink-2: 보조 글자 / mist: 흐린 글자 / line: 선
+ * - accent: 링크·선택 (Bluesky 나비 파랑) / ember: 뒤처짐 / live: 수집 중·existing / halt: 멈춤·삭제
+ * 글꼴: Wanted Sans(화면 글자), Hahmlet(글 본문과 큰 문장). index.html에서 불러온다.
  */
 @theme {
-  --font-sans: "Pretendard Variable", Pretendard, system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  --font-sans: "Wanted Sans Variable", "Wanted Sans", system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  --font-serif: "Hahmlet", "Noto Serif KR", "Yu Mincho", "Hiragino Mincho ProN", "Noto Serif JP", "AppleMyungjo", serif;
 
-  --color-zinc-50: #f4f7fb;
-  --color-zinc-100: #eaf0f7;
-  --color-zinc-200: #dde4ee;
-  --color-zinc-300: #c5d0de;
-  --color-zinc-400: #8d9bb1;
-  --color-zinc-500: #5b6880;
-  --color-zinc-600: #45516a;
-  --color-zinc-700: #333f58;
-  --color-zinc-800: #232f48;
-  --color-zinc-900: #16233f;
-  --color-zinc-950: #0d1730;
-
-  --color-sky-50: #eef5ff;
-  --color-sky-100: #dbe9ff;
-  --color-sky-200: #b9d4ff;
-  --color-sky-500: #3b82f6;
-  --color-sky-600: #1f6feb;
-  --color-sky-700: #1a5fd0;
-  --color-sky-800: #164da8;
+  --color-canvas: #e3ebf3;
+  --color-surface: #f9fbfd;
+  --color-raised: #ffffff;
+  --color-line: #c8d5e2;
+  --color-line-soft: #dfe7ef;
+  --color-ink: #0e1c2b;
+  --color-ink-2: #3b4b5d;
+  --color-mist: #66768a;
+  --color-accent: #1172f2;
+  --color-accent-soft: #dcebff;
+  --color-ember: #d9501d;
+  --color-ember-soft: #fbe5da;
+  --color-live: #0b8a52;
+  --color-live-soft: #d5f0e2;
+  --color-halt: #c92d43;
+  --color-halt-soft: #fadfe3;
+  --color-quiet-soft: #e4eaf1;
 }
 
-/*
- * 어두운 모드 (html에 dark 클래스). 같은 색표를 뒤집는다: 바탕·선은 어둡게, 글자는 밝게.
- * white는 카드·머리글 바탕이라 어두운 면 색으로, zinc-900(글자·주요 버튼 바탕)은 밝게 바뀐다.
- * 상태색(emerald·amber·rose)과 sky는 어두운 바탕에서 읽히도록 옅은 바탕은 어둡게, 글자는 밝게 바꾼다.
- */
+/* 어두운 화면 (html에 dark 클래스): 밤하늘. 같은 이름의 색을 뒤집는다. */
 :root.dark {
   color-scheme: dark;
-  --color-white: #111a2b;
-
-  --color-zinc-50: #0a1120;
-  --color-zinc-100: #172136;
-  --color-zinc-200: #24304a;
-  --color-zinc-300: #33415e;
-  --color-zinc-400: #66748d;
-  --color-zinc-500: #93a0b6;
-  --color-zinc-600: #a9b5c8;
-  --color-zinc-700: #c4cedc;
-  --color-zinc-800: #dbe3ee;
-  --color-zinc-900: #edf2f8;
-  --color-zinc-950: #f6f9fc;
-
-  --color-sky-50: #12233f;
-  --color-sky-100: #17305a;
-  --color-sky-200: #21427a;
-  --color-sky-500: #4c8dff;
-  --color-sky-600: #5c9bff;
-  --color-sky-700: #79adff;
-  --color-sky-800: #9cc3ff;
-
-  --color-emerald-50: #0c2a20;
-  --color-emerald-100: #0f3527;
-  --color-emerald-300: #1f6b4f;
-  --color-emerald-700: #4ade80;
-  --color-emerald-800: #6ee7a8;
-
-  --color-amber-50: #2e2108;
-  --color-amber-100: #3a2a0a;
-  --color-amber-700: #f5b642;
-  --color-amber-800: #fcc55a;
-
-  --color-rose-50: #33121c;
-  --color-rose-100: #3f1623;
-  --color-rose-300: #7a2a3d;
-  --color-rose-700: #fb7185;
-  --color-rose-800: #fda4af;
+  --color-canvas: #08111d;
+  --color-surface: #0e1927;
+  --color-raised: #13202f;
+  --color-line: #24364b;
+  --color-line-soft: #18283a;
+  --color-ink: #e6edf5;
+  --color-ink-2: #b6c3d2;
+  --color-mist: #8493a6;
+  --color-accent: #4f9dff;
+  --color-accent-soft: #12294a;
+  --color-ember: #ff7c4a;
+  --color-ember-soft: #3a1c10;
+  --color-live: #3fd58d;
+  --color-live-soft: #0d2a1e;
+  --color-halt: #ff6b7e;
+  --color-halt-soft: #3a1219;
+  --color-quiet-soft: #18263a;
 }
 
 @layer base {
   html {
     -webkit-text-size-adjust: 100%;
     -webkit-tap-highlight-color: transparent;
+    background: var(--color-canvas);
   }
   body {
-    letter-spacing: -0.005em;
+    font-size: 15px;
+    letter-spacing: -0.01em;
+    font-feature-settings: "ss01";
   }
   /* 키보드로 움직일 때만 초점 테두리를 분명하게 */
   :focus-visible {
-    outline: 2px solid var(--color-sky-600);
+    outline: 2px solid var(--color-accent);
     outline-offset: 2px;
+  }
+  ::selection {
+    background: var(--color-accent-soft);
+  }
+  input[type="checkbox"] {
+    accent-color: var(--color-accent);
   }
   @media (prefers-reduced-motion: reduce) {
     *,
@@ -98,5 +82,23 @@
       transition-duration: 0.01ms !important;
       animation-duration: 0.01ms !important;
     }
+  }
+}
+
+@layer components {
+  /* 입력칸·고르기: 같은 높이와 선 */
+  .field {
+    @apply h-9 rounded-lg border border-line bg-raised px-3 text-[14px] text-ink placeholder:text-mist;
+  }
+  /* 버튼 두 가지: 주 버튼(잉크), 보조 버튼(선) */
+  .btn-primary {
+    @apply inline-flex h-9 items-center justify-center rounded-lg bg-ink px-4 text-[14px] font-semibold text-canvas transition-opacity hover:opacity-85 disabled:opacity-35;
+  }
+  .btn-quiet {
+    @apply inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-line bg-raised px-3 text-[14px] text-ink-2 transition-colors hover:border-mist hover:text-ink disabled:opacity-40;
+  }
+  /* 켜고 끄는 조건 (체크박스를 품은 알약) */
+  .toggle {
+    @apply inline-flex h-9 cursor-pointer items-center gap-2 rounded-full border border-line bg-raised px-3.5 text-[14px] text-ink-2 select-none has-checked:border-accent has-checked:bg-accent-soft has-checked:text-ink;
   }
 }

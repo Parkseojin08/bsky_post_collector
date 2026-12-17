@@ -13,7 +13,7 @@ Bluesky 게시글(`app.bsky.feed.post`) 이벤트를 Jetstream v2로 받아 Post
 | ORM | Drizzle ORM 1.0.0-rc.6, drizzle-kit 1.0.0-rc.6 |
 | DB 드라이버 | postgres.js |
 | Jetstream | Jetstream v2, 공식 SDK `@bsky/jetstream` |
-| 프론트엔드 | Vite, React, TypeScript, Tailwind CSS |
+| 프론트엔드 | Vite, React, TypeScript, Tailwind CSS, anime.js |
 
 ## 구조
 
@@ -183,7 +183,7 @@ frontend/                # Vite + React + TS, 따로 설치·실행
 └─ src/
    ├─ main.tsx           # 진입점
    ├─ App.tsx            # 탭 전환, 수집기 상태 5초 갱신
-   ├─ index.css          # Tailwind, 색 토큰(밝은·어두운 화면)
+   ├─ index.css          # Tailwind, 색·글꼴 토큰 "수평선"(밝은·어두운 화면)
    ├─ pages/             # 탭 화면
    │  ├─ PostList.tsx    # 목록 탭
    │  ├─ SearchView.tsx  # 검색 탭 (검색어, 사진·언어·기간 조건, 성인물 숨기기)
@@ -194,10 +194,12 @@ frontend/                # Vite + React + TS, 따로 설치·실행
    │  ├─ Badge.tsx       # 배지
    │  ├─ Pager.tsx       # 번호 페이지 버튼
    │  ├─ PostCard.tsx    # 검색 결과 카드 (작은 그림, 성인물 가리기)
-   │  ├─ MobilePostRow.tsx # 휴대폰 목록의 한 줄
+   │  ├─ MobilePostRow.tsx # 목록의 글 한 줄 (휴대폰·넓은 화면)
    │  ├─ CollectorRow.tsx # 상태 탭의 수집기 한 줄 (PC 표, 휴대폰 카드)
    │  ├─ BottomTabs.tsx  # 휴대폰 아래쪽 탭 바
-   │  ├─ StatusSummary.tsx # 머리글 수집기 요약
+   │  ├─ TabNav.tsx      # 넓은 화면 탭 (고른 탭 표시가 anime.js로 이동)
+   │  ├─ Horizon.tsx     # 상태 탭 수평선 (수집기 seq 위치, 건너뛰는 구역, anime.js)
+   │  ├─ StatusSummary.tsx # 왼쪽 막대·머리글 수집기 요약
    │  └─ ThemeToggle.tsx # 밝은·어두운 화면 토글
    ├─ hooks/
    │  ├─ usePagedPosts.ts # 20개씩 번호 페이지 (cursor로 받아 기억)
@@ -215,7 +217,8 @@ frontend/                # Vite + React + TS, 따로 설치·실행
       ├─ collectors.ts   # 수집기 상태 분류·집계
       ├─ search.ts       # 검색 조건 (언어·기간 목록, API 조건 만들기, 검사, 요약)
       ├─ future.ts       # 미래 글 보기 토글 (기억, until 계산)
-      └─ tabs.ts         # 탭 목록
+      ├─ tabs.ts         # 탭 목록
+      └─ motion.ts       # 동작 줄이기 확인, 건너뛰는 선(5만)
 ```
 
 ## 진행 상황

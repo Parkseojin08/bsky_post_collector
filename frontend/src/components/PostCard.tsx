@@ -21,20 +21,26 @@ export function PostCard({ post, onSelect, hideAdult }: { post: Post; onSelect: 
 
   return (
     <li>
-      <button
-        type="button"
-        onClick={() => onSelect(post.uri)}
-        className="flex w-full gap-3 p-3 text-left hover:bg-zinc-50 active:bg-zinc-50"
-      >
-        <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex items-center gap-2 text-sm">
+      <button type="button" onClick={() => onSelect(post.uri)} className="flex w-full gap-4 px-4 py-4 text-left transition-colors hover:bg-canvas/60 sm:px-5">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 text-[14px]">
             <Author did={post.did} />
-            <time dateTime={post.created_at} className="ml-auto shrink-0 text-xs text-zinc-500 tabular-nums">{shortTime(post.created_at)}</time>
+            <time dateTime={post.created_at} className="ml-auto shrink-0 text-[12px] text-mist tabular-nums">
+              {shortTime(post.created_at)}
+            </time>
           </div>
-          {text ? <p className="line-clamp-3 text-[15px] leading-snug break-words whitespace-pre-wrap">{text}</p> : <p className="text-zinc-500">(본문 없음)</p>}
-          {card?.title && <p className="truncate text-sm text-sky-800">링크: {card.title}</p>}
-          {images.length > 1 && <p className="text-xs text-zinc-500">사진 {images.length}장</p>}
-          {warning && <p className="text-xs text-amber-700">주의: {warning}</p>}
+          {text ? (
+            <p className="mt-2 line-clamp-3 font-serif text-[16px] leading-[1.6] break-words whitespace-pre-wrap text-ink">{text}</p>
+          ) : (
+            <p className="mt-2 text-[14px] text-mist">본문이 없는 글입니다</p>
+          )}
+          {(card?.title || images.length > 1 || warning) && (
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
+              {card?.title && <span className="max-w-full truncate text-accent">{card.title}</span>}
+              {images.length > 1 && <span className="text-mist">사진 {images.length}장</span>}
+              {warning && <span className="text-ember">주의: {warning}</span>}
+            </div>
+          )}
         </div>
         {thumb && (
           <img
@@ -43,7 +49,7 @@ export function PostCard({ post, onSelect, hideAdult }: { post: Post; onSelect: 
             loading="lazy"
             referrerPolicy="no-referrer"
             onError={(e) => (e.currentTarget.style.display = "none")}
-            className={`h-20 w-20 shrink-0 rounded-md bg-zinc-100 object-cover sm:h-24 sm:w-24 ${blurred ? "blur-xl" : ""}`}
+            className={`h-20 w-20 shrink-0 rounded-xl bg-quiet-soft object-cover sm:h-24 sm:w-24 ${blurred ? "blur-xl" : ""}`}
           />
         )}
       </button>

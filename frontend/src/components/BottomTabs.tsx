@@ -6,7 +6,7 @@ export function BottomTabs({ tab, onChange }: { tab: Tab; onChange: (tab: Tab) =
     <nav
       role="tablist"
       aria-label="화면"
-      className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-4 border-t border-zinc-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur sm:hidden"
+      className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-4 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur sm:hidden"
     >
       {TABS.map((t) => {
         const active = tab === t.id;
@@ -17,9 +17,13 @@ export function BottomTabs({ tab, onChange }: { tab: Tab; onChange: (tab: Tab) =
             role="tab"
             aria-selected={active}
             onClick={() => onChange(t.id)}
-            className={`flex flex-col items-center gap-0.5 py-2 text-[11px] ${active ? "font-semibold text-sky-600" : "text-zinc-500"}`}
+            className={`relative flex flex-col items-center gap-0.5 pt-2.5 pb-2 text-[11px] ${active ? "font-semibold text-ink" : "text-mist"}`}
           >
-            <TabIcon id={t.id} />
+            {/* 고른 탭 위의 짧은 선 */}
+            <span aria-hidden className={`absolute top-0 h-0.5 w-8 rounded-full ${active ? "bg-accent" : "bg-transparent"}`} />
+            <span className={active ? "text-accent" : ""}>
+              <TabIcon id={t.id} />
+            </span>
             {t.label}
           </button>
         );
@@ -28,16 +32,24 @@ export function BottomTabs({ tab, onChange }: { tab: Tab; onChange: (tab: Tab) =
   );
 }
 
-/** 탭 아이콘 (선 아이콘, currentColor). */
-function TabIcon({ id }: { id: Tab }) {
-  const common = { width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true };
+/** 탭 아이콘 (선 아이콘, currentColor). 상태 탭은 수평선 위의 해. */
+export function TabIcon({ id, size = 22 }: { id: Tab; size?: number }) {
+  const common = {
+    width: size,
+    height: size,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.8,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+    "aria-hidden": true,
+  };
   if (id === "list")
     return (
       <svg {...common}>
-        <path d="M8 6h12M8 12h12M8 18h12" />
-        <circle cx="4" cy="6" r="1" />
-        <circle cx="4" cy="12" r="1" />
-        <circle cx="4" cy="18" r="1" />
+        <path d="M9 6h11M9 12h11M9 18h11" />
+        <path d="M4 6h1.5M4 12h1.5M4 18h1.5" />
       </svg>
     );
   if (id === "search")
@@ -50,13 +62,15 @@ function TabIcon({ id }: { id: Tab }) {
   if (id === "detail")
     return (
       <svg {...common}>
-        <path d="M7 3h7l4 4v14H7z" />
-        <path d="M14 3v4h4M10 12h5M10 16h5" />
+        <path d="M6 4h12v16H6z" />
+        <path d="M9 9h6M9 13h6M9 17h3" />
       </svg>
     );
   return (
     <svg {...common}>
-      <path d="M3 12h4l2.5-6 5 12 2.5-6H21" />
+      <path d="M2.5 17h19" />
+      <path d="M7 17a5 5 0 0 1 10 0" />
+      <path d="M12 6.5V8M5.6 9.6l1 1M18.4 9.6l-1 1" />
     </svg>
   );
 }

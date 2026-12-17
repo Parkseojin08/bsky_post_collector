@@ -55,7 +55,7 @@ export function SearchView({ onSelect, showFuture, onShowFutureChange }: Props) 
   /** 마지막으로 검색한 검색어. null이면 아직 검색 전. */
   const [query, setQuery] = useState<string | null>(null);
   const [applied, setApplied] = useState<PostFilter | null>(null);
-  // 20개씩 번호로 넘긴다 (paging.tsx). 조건이 바뀌면(새 객체) 첫 페이지부터 다시 받는다.
+  // 20개씩 번호로 넘긴다. 조건이 바뀌면(새 객체) 첫 페이지부터 다시 받는다.
   const paged = usePagedPosts(applied);
   const { posts, loading, error } = paged;
 
@@ -88,37 +88,33 @@ export function SearchView({ onSelect, showFuture, onShowFutureChange }: Props) 
   const summary = describe(query ?? "", filters);
 
   return (
-    <section className="mx-auto max-w-3xl space-y-4">
-      <form onSubmit={submit} className="space-y-3 rounded-lg border border-zinc-200 bg-white p-3">
-        <div className="flex gap-2">
+    <section className="mx-auto max-w-3xl space-y-5">
+      <form onSubmit={submit} className="space-y-3">
+        {/* 검색어: 이 탭에서 가장 큰 것 */}
+        <div className="flex items-center gap-2 rounded-2xl border border-line bg-raised p-1.5 pl-4 focus-within:border-accent">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden className="shrink-0 text-mist">
+            <circle cx="11" cy="11" r="6.5" />
+            <path d="m20 20-4.2-4.2" />
+          </svg>
           <input
             value={input}
             onChange={(e) => setInput(e.target.value)}
             maxLength={Q_MAX}
-            placeholder="주제나 제목으로 검색 (예: tennis, 날씨)"
+            placeholder="본문이나 링크 제목에서 찾기"
             aria-label="검색어"
-            className="min-w-0 flex-1 rounded-md border border-zinc-300 bg-white px-3 py-2 text-base"
+            className="h-11 min-w-0 flex-1 bg-transparent font-serif text-[18px] text-ink outline-none placeholder:font-sans placeholder:text-[15px] placeholder:text-mist sm:text-[20px]"
           />
-          <button
-            type="submit"
-            disabled={!canSearch}
-            className="rounded-md bg-zinc-900 px-4 py-2 font-medium text-white hover:bg-zinc-700 disabled:bg-zinc-400"
-          >
+          <button type="submit" disabled={!canSearch} className="btn-primary h-11 rounded-xl px-5">
             검색
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <label className="flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-2 py-1.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="toggle">
             <input type="checkbox" checked={filters.hasImage} onChange={(e) => changeFilters({ hasImage: e.target.checked })} />
             사진 있는 글만
           </label>
-          <select
-            aria-label="언어"
-            value={filters.lang}
-            onChange={(e) => changeFilters({ lang: e.target.value })}
-            className="rounded-md border border-zinc-300 bg-white px-2 py-1.5"
-          >
+          <select aria-label="언어" value={filters.lang} onChange={(e) => changeFilters({ lang: e.target.value })} className="field rounded-full pr-8">
             {LANGS.map((l) => (
               <option key={l.value} value={l.value}>
                 {l.label}
@@ -129,7 +125,7 @@ export function SearchView({ onSelect, showFuture, onShowFutureChange }: Props) 
             aria-label="기간"
             value={filters.period}
             onChange={(e) => changeFilters({ period: e.target.value as Period })}
-            className="rounded-md border border-zinc-300 bg-white px-2 py-1.5"
+            className="field rounded-full pr-8"
           >
             {PERIODS.map((p) => (
               <option key={p.value} value={p.value}>
@@ -138,64 +134,58 @@ export function SearchView({ onSelect, showFuture, onShowFutureChange }: Props) 
             ))}
           </select>
           {filters.period === "custom" && (
-            <span className="flex items-center gap-1">
-              <input
-                type="date"
-                aria-label="시작 날짜"
-                value={filters.from}
-                onChange={(e) => changeFilters({ from: e.target.value })}
-                className="rounded-md border border-zinc-300 bg-white px-2 py-1"
-              />
-              <span className="text-zinc-500">~</span>
-              <input
-                type="date"
-                aria-label="끝 날짜"
-                value={filters.to}
-                onChange={(e) => changeFilters({ to: e.target.value })}
-                className="rounded-md border border-zinc-300 bg-white px-2 py-1"
-              />
+            <span className="flex items-center gap-1.5">
+              <input type="date" aria-label="시작 날짜" value={filters.from} onChange={(e) => changeFilters({ from: e.target.value })} className="field" />
+              <span className="text-mist">~</span>
+              <input type="date" aria-label="끝 날짜" value={filters.to} onChange={(e) => changeFilters({ to: e.target.value })} className="field" />
             </span>
           )}
-          <label className="flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-2 py-1.5">
+          <label className="toggle">
             <input type="checkbox" checked={hideAdult} onChange={(e) => toggleHideAdult(e.target.checked)} />
             성인물 숨기기
           </label>
-          <label className="flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-2 py-1.5">
+          <label className="toggle">
             <input type="checkbox" checked={showFuture} onChange={(e) => onShowFutureChange(e.target.checked)} />
             미래 글 보기
           </label>
           {(filters.hasImage || filters.lang || filters.period !== "all") && (
-            <button type="button" onClick={() => changeFilters(EMPTY_FILTERS)} className="text-xs text-zinc-500 underline hover:text-zinc-800">
+            <button type="button" onClick={() => changeFilters(EMPTY_FILTERS)} className="h-9 px-2 text-[13px] text-mist underline-offset-4 hover:text-ink hover:underline">
               조건 지우기
             </button>
           )}
         </div>
-        {badRange(filters) && <p className="text-xs text-rose-700">시작 날짜가 끝 날짜보다 늦습니다</p>}
+        {badRange(filters) && <p className="text-[13px] text-halt">시작 날짜가 끝 날짜보다 늦습니다. 날짜를 바꿔 주세요.</p>}
       </form>
 
       {query === null && (
-        <p className="py-10 text-center text-sm text-zinc-500">
-          본문과 링크 카드 제목에서 찾습니다. 검색어 없이 조건만으로도 찾을 수 있습니다. 삭제된 글은 빠집니다.
-        </p>
+        <div className="rounded-2xl border border-dashed border-line px-5 py-10">
+          <p className="font-serif text-[19px] text-ink">무엇을 찾을까요?</p>
+          <p className="mt-1.5 max-w-md text-[14px] leading-relaxed text-mist">
+            본문과 링크 카드 제목에서 찾습니다. 검색어 없이 사진·언어·기간 조건만으로도 찾을 수 있습니다. 삭제된 글은 빠집니다.
+          </p>
+        </div>
       )}
-      {error && <p className="rounded bg-rose-50 px-3 py-2 text-sm text-rose-800">오류: {error}</p>}
-      {loading === "first" && <p className="text-sm text-zinc-500">{summary} 검색 중</p>}
+      {error && <p className="rounded-xl bg-halt-soft px-4 py-2.5 text-[14px] text-halt">{error}</p>}
+      {loading === "first" && <p className="text-[14px] text-mist">{summary} 찾는 중입니다</p>}
 
       {query !== null && loading !== "first" && !error && posts.length === 0 && (
-        <p className="py-10 text-center text-sm text-zinc-500">{summary}에 맞는 글이 없습니다</p>
+        <div className="px-1 py-6">
+          <p className="font-serif text-[19px] text-ink">{summary}에 맞는 글이 없습니다</p>
+          <p className="mt-1 text-[14px] text-mist">검색어를 줄이거나 기간을 넓혀 보세요.</p>
+        </div>
       )}
 
       <ul
         aria-busy={loading === "first"}
-        className={`divide-y divide-zinc-100 overflow-hidden rounded-lg border border-zinc-200 bg-white transition-opacity empty:hidden ${loading === "first" ? "opacity-50" : ""}`}
+        className={`divide-y divide-line-soft overflow-hidden rounded-2xl border border-line-soft bg-surface transition-opacity empty:hidden ${loading === "first" ? "opacity-45" : ""}`}
       >
         {posts.map((post) => (
           <PostCard key={post.uri} post={post} onSelect={onSelect} hideAdult={hideAdult} />
         ))}
       </ul>
 
-      {loading === "page" && <p className="text-center text-sm text-zinc-500">페이지 불러오는 중</p>}
-      {hideAdult && posts.length > 0 && <p className="text-center text-xs text-zinc-500">성인물은 숨긴 채로 보여 줍니다</p>}
+      {loading === "page" && <p className="text-center text-[13px] text-mist">페이지를 불러오는 중입니다</p>}
+      {hideAdult && posts.length > 0 && <p className="text-center text-[12px] text-mist">성인물은 숨긴 채로 보여 줍니다</p>}
       <Pager paged={paged} />
     </section>
   );

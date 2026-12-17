@@ -33,11 +33,11 @@ export const KIND_LABEL: Record<CollectorKind, string> = {
 };
 
 export const KIND_BADGE: Record<CollectorKind, string> = {
-  running: "bg-emerald-100 text-emerald-800",
-  stopped: "bg-rose-100 text-rose-800",
-  offline: "bg-zinc-200 text-zinc-700",
-  error: "bg-amber-100 text-amber-800",
-  loading: "bg-zinc-100 text-zinc-600",
+  running: "bg-live-soft text-live",
+  stopped: "bg-halt-soft text-halt",
+  offline: "bg-quiet-soft text-ink-2",
+  error: "bg-ember-soft text-ember",
+  loading: "bg-quiet-soft text-mist",
 };
 
 export function countKinds(list: CollectorSnapshot[]): Record<CollectorKind, number> {

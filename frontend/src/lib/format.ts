@@ -43,15 +43,15 @@ export function postText(record: Record<string, unknown>): string | null {
 }
 
 export const STATUS_BADGE: Record<PostStatus, string> = {
-  existing: "bg-emerald-100 text-emerald-800",
-  delete: "bg-rose-100 text-rose-800",
-  account_deleted: "bg-zinc-200 text-zinc-700",
+  existing: "bg-live-soft text-live",
+  delete: "bg-halt-soft text-halt",
+  account_deleted: "bg-quiet-soft text-ink-2",
 };
 
 export const TYPE_BADGE: Record<PostType, string> = {
-  create: "bg-sky-100 text-sky-800",
-  update: "bg-amber-100 text-amber-800",
-  delete: "bg-rose-100 text-rose-800",
+  create: "bg-accent-soft text-accent",
+  update: "bg-ember-soft text-ember",
+  delete: "bg-halt-soft text-halt",
 };
 
 /** 머리글 배지용 짧은 단계 이름 */

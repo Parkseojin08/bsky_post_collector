@@ -1,11 +1,13 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { animate, stagger } from "animejs";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, getPost, type Post } from "../api/backend";
 import type { Selection } from "../App";
 import { Author } from "../components/Author";
 import { Badge } from "../components/Badge";
 import { linkCard, postImages, safeHref, type LinkCard, type PostImage } from "../bluesky/embed";
 import { usePostWarning } from "../bluesky/moderation";
-import { STATUS_BADGE, TYPE_BADGE, errorText, formatTime, postText, shortTime } from "../lib/format";
+import { STATUS_BADGE, TYPE_BADGE, errorText, formatTime, postText } from "../lib/format";
+import { reduceMotion } from "../lib/motion";
 
 interface Props {
   selection: Selection | null;
@@ -21,14 +23,10 @@ export function PostDetail({ selection, onDidClick, onBack }: Props) {
   const from = selection?.from?.tab;
   const label = from === "list" || from === "search" ? BACK_LABEL[from] : null;
   return (
-    <div className="mx-auto max-w-3xl space-y-3">
+    <div className="mx-auto max-w-2xl space-y-4">
       {label && (
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex items-center gap-1 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm text-zinc-700 hover:bg-zinc-100"
-        >
-          <span aria-hidden>←</span> {label}
+        <button type="button" onClick={onBack} className="-ml-2 inline-flex h-9 items-center gap-1.5 rounded-lg px-2 text-[14px] text-ink-2 hover:bg-surface hover:text-ink">
+          <span aria-hidden>‹</span> {label}
         </button>
       )}
       <DetailBody selection={selection} onDidClick={onDidClick} />
@@ -41,6 +39,7 @@ function DetailBody({ selection, onDidClick }: Omit<Props, "onBack">) {
   const [post, setPost] = useState<Post | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const article = useRef<HTMLElement>(null);
 
   useEffect(() => {
     if (!selection) return;
@@ -60,13 +59,29 @@ function DetailBody({ selection, onDidClick }: Omit<Props, "onBack">) {
     return () => controller.abort();
   }, [selection]);
 
-  if (!selection) return <p className="py-10 text-center text-sm text-zinc-500">목록에서 글을 고르세요</p>;
-  if (loading) return <p className="py-10 text-center text-sm text-zinc-500">불러오는 중</p>;
+  // 글을 열면 본문이 아래에서 살짝 올라온다 (고른 글이 바뀌었다는 표시)
+  useLayoutEffect(() => {
+    if (!post || !article.current || reduceMotion()) return;
+    const animation = animate(article.current.children, { y: { from: 10 }, opacity: { from: 0 }, duration: 420, delay: stagger(50), ease: "outQuart" });
+    return () => {
+      animation.revert();
+    };
+  }, [post]);
+
+  if (!selection) {
+    return (
+      <div className="rounded-2xl border border-dashed border-line px-5 py-12">
+        <p className="font-serif text-[19px] text-ink">고른 글이 없습니다</p>
+        <p className="mt-1 text-[14px] text-mist">목록이나 검색에서 글을 누르면 여기에서 자세히 봅니다.</p>
+      </div>
+    );
+  }
+  if (loading) return <p className="py-10 text-[14px] text-mist">글을 불러오는 중입니다</p>;
   if (error)
     return (
       <div className="space-y-2">
-        <p className="font-mono text-xs break-all text-zinc-500">{selection.uri}</p>
-        <p className="rounded bg-rose-50 px-3 py-2 text-sm text-rose-800">오류: {error}</p>
+        <p className="font-mono text-[12px] break-all text-mist">{selection.uri}</p>
+        <p className="rounded-xl bg-halt-soft px-4 py-2.5 text-[14px] text-halt">{error}</p>
       </div>
     );
   if (!post) return null;
@@ -78,43 +93,38 @@ function DetailBody({ selection, onDidClick }: Omit<Props, "onBack">) {
 
   return (
     // 읽는 순서: 작성자와 본문 → 사진·링크 → 기록 정보 → record 원문 (원문은 접어 둔다)
-    <article className="mx-auto max-w-3xl space-y-3">
+    <article ref={article} className="space-y-4">
       {post.status !== "existing" && (
-        <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+        <p className="rounded-xl bg-ember-soft px-4 py-2.5 text-[14px] text-ember">
           {post.status === "delete" ? "삭제된 글입니다." : "작성자 계정이 삭제된 글입니다."} 아래는 마지막으로 받은 내용입니다.
         </p>
       )}
 
-      <div className="rounded-lg border border-zinc-200 bg-white p-4">
+      <div className="rounded-2xl border border-line-soft bg-surface px-5 pt-5 pb-6 sm:px-7 sm:pt-6 sm:pb-8">
         <div className="flex items-center justify-between gap-3">
-          <button
-            type="button"
-            title="이 작성자의 글만 보기"
-            onClick={() => onDidClick(post.did)}
-            className="min-w-0 text-left text-sm hover:underline"
-          >
+          <button type="button" title="이 작성자의 글만 보기" onClick={() => onDidClick(post.did)} className="min-w-0 text-left text-[14px] hover:[&_.font-semibold]:underline">
             <Author did={post.did} />
           </button>
-          <time dateTime={post.created_at} title={formatTime(post.created_at)} className="shrink-0 text-xs text-zinc-500 tabular-nums">
-            {shortTime(post.created_at)}
+          <time dateTime={post.created_at} className="shrink-0 text-[13px] text-mist tabular-nums">
+            {formatTime(post.created_at).slice(0, 16)}
           </time>
         </div>
         {text ? (
-          <p className="mt-3 text-[17px] leading-relaxed break-words whitespace-pre-wrap">{text}</p>
+          <p className="mt-5 font-serif text-[19px] leading-[1.75] break-words whitespace-pre-wrap text-ink sm:text-[21px]">{text}</p>
         ) : (
-          <p className="mt-3 text-sm text-zinc-500">(본문 없음)</p>
+          <p className="mt-5 text-[14px] text-mist">본문이 없는 글입니다</p>
         )}
       </div>
 
       {images.length > 0 && <Images key={post.uri} uri={post.uri} record={post.record} images={images} />}
       {card && <Card card={card} />}
 
-      <div className="rounded-lg border border-zinc-200 bg-white p-4">
-        <h2 className="mb-2 text-xs font-medium text-zinc-500">기록</h2>
-        {/* 휴대폰: 이름 위, 값 아래. PC: 두 칸 */}
-        <dl className="grid grid-cols-1 gap-x-4 text-sm sm:grid-cols-[8rem_1fr] sm:gap-y-2">
+      <div className="rounded-2xl border border-line-soft bg-surface px-5 py-4 sm:px-7">
+        <h2 className="mb-1 text-[13px] font-semibold text-ink-2">수집 기록</h2>
+        {/* 휴대폰: 이름 위, 값 아래. 넓은 화면: 두 칸 */}
+        <dl className="grid grid-cols-1 text-[14px] sm:grid-cols-[7.5rem_1fr]">
           <Row label="상태">
-            <span className="flex gap-2">
+            <span className="flex gap-1.5">
               <Badge className={STATUS_BADGE[post.status]}>{post.status}</Badge>
               <Badge className={TYPE_BADGE[post.type]}>{post.type}</Badge>
             </span>
@@ -123,21 +133,28 @@ function DetailBody({ selection, onDidClick }: Omit<Props, "onBack">) {
             <span className="tabular-nums">{formatTime(post.created_at)}</span>
           </Row>
           <Row label="수정 시각">
-            {post.updated_at ? <span className="tabular-nums">{formatTime(post.updated_at)}</span> : <span className="text-zinc-500">수정 없음</span>}
+            {post.updated_at ? <span className="tabular-nums">{formatTime(post.updated_at)}</span> : <span className="text-mist">수정 없음</span>}
           </Row>
           {langs && <Row label="언어">{langs}</Row>}
           <Row label="작성자 DID">
-            <span className="font-mono text-xs break-all">{post.did}</span>
+            <span className="font-mono text-[12px] break-all text-ink-2">{post.did}</span>
           </Row>
           <Row label="uri">
-            <span className="font-mono text-xs break-all">{post.uri}</span>
+            <span className="font-mono text-[12px] break-all text-ink-2">{post.uri}</span>
           </Row>
         </dl>
       </div>
 
-      <details className="rounded-lg border border-zinc-200 bg-white">
-        <summary className="cursor-pointer px-4 py-3 text-sm text-zinc-600">record 원문 보기</summary>
-        <pre className="mx-4 mb-4 overflow-x-auto rounded-md bg-zinc-50 p-3 text-xs">{JSON.stringify(post.record, null, 2)}</pre>
+      <details className="group rounded-2xl border border-line-soft bg-surface">
+        <summary className="flex cursor-pointer list-none items-center justify-between px-5 py-3.5 text-[14px] text-ink-2 sm:px-7">
+          record 원문 보기
+          <span aria-hidden className="text-mist transition-transform group-open:rotate-180">
+            ▾
+          </span>
+        </summary>
+        <pre className="mx-5 mb-5 overflow-x-auto rounded-xl bg-canvas p-4 font-mono text-[12px] leading-relaxed text-ink-2 sm:mx-7">
+          {JSON.stringify(post.record, null, 2)}
+        </pre>
       </details>
     </article>
   );
@@ -149,21 +166,22 @@ function Images({ uri, record, images }: { uri: string; record: Record<string, u
   // Bluesky 라벨을 받는 동안에는 사진을 보여 주지 않는다.
   const { loading, reason: warning } = usePostWarning(uri, record);
   const [revealed, setRevealed] = useState(false);
+  const title = <h2 className="mb-3 text-[13px] font-semibold text-ink-2">사진 {images.length}장</h2>;
   if (loading && !revealed) {
     return (
-      <div className="rounded-lg border border-zinc-200 bg-white p-4">
-        <h2 className="mb-2 text-xs font-medium text-zinc-500">사진 {images.length}장</h2>
-        <p className="rounded bg-zinc-100 px-4 py-10 text-center text-sm text-zinc-500">라벨 확인 중</p>
+      <div className="rounded-2xl border border-line-soft bg-surface p-5 sm:px-7">
+        {title}
+        <p className="rounded-xl bg-canvas px-4 py-12 text-center text-[14px] text-mist">라벨을 확인하는 중입니다</p>
       </div>
     );
   }
   if (warning && !revealed) {
     return (
-      <div className="rounded-lg border border-zinc-200 bg-white p-4">
-        <h2 className="mb-2 text-xs font-medium text-zinc-500">사진 {images.length}장</h2>
-        <div className="flex flex-col items-center gap-2 rounded bg-zinc-100 px-4 py-10 text-sm text-zinc-700">
+      <div className="rounded-2xl border border-line-soft bg-surface p-5 sm:px-7">
+        {title}
+        <div className="flex flex-col items-center gap-3 rounded-xl bg-canvas px-4 py-12 text-[14px] text-ink-2">
           <p>"{warning}" 라벨이 붙은 사진입니다.</p>
-          <button type="button" onClick={() => setRevealed(true)} className="rounded border border-zinc-300 bg-white px-3 py-1.5 hover:bg-zinc-50">
+          <button type="button" onClick={() => setRevealed(true)} className="btn-quiet">
             사진 보기
           </button>
         </div>
@@ -171,11 +189,11 @@ function Images({ uri, record, images }: { uri: string; record: Record<string, u
     );
   }
   return (
-    <div className="rounded-lg border border-zinc-200 bg-white p-4">
-      <h2 className="mb-2 text-xs font-medium text-zinc-500">사진 {images.length}장</h2>
+    <div className="rounded-2xl border border-line-soft bg-surface p-5 sm:px-7">
+      {title}
       <div className={`grid gap-2 ${images.length > 1 ? "grid-cols-2" : "grid-cols-1"}`}>
         {images.map((img) => (
-          <figure key={img.full} className="space-y-1">
+          <figure key={img.full} className="space-y-1.5">
             <a href={img.full} target="_blank" rel="noreferrer noopener">
               <img
                 src={img.full}
@@ -183,10 +201,10 @@ function Images({ uri, record, images }: { uri: string; record: Record<string, u
                 loading="lazy"
                 referrerPolicy="no-referrer"
                 style={img.ratio ? { aspectRatio: img.ratio } : undefined}
-                className="max-h-[32rem] w-full rounded bg-zinc-100 object-contain"
+                className="max-h-[32rem] w-full rounded-xl bg-canvas object-contain"
               />
             </a>
-            {img.alt && <figcaption className="text-xs text-zinc-500">{img.alt}</figcaption>}
+            {img.alt && <figcaption className="text-[12px] leading-snug text-mist">{img.alt}</figcaption>}
           </figure>
         ))}
       </div>
@@ -198,22 +216,20 @@ function Images({ uri, record, images }: { uri: string; record: Record<string, u
 function Card({ card }: { card: LinkCard }) {
   const href = safeHref(card.uri);
   const body = (
-    <div className="flex gap-3">
-      {card.thumb && (
-        <img src={card.thumb} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-20 w-32 shrink-0 rounded bg-zinc-100 object-cover" />
-      )}
+    <div className="flex gap-4">
+      {card.thumb && <img src={card.thumb} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-20 w-32 shrink-0 rounded-lg bg-canvas object-cover" />}
       <div className="min-w-0 space-y-1">
-        <p className="font-medium break-words">{card.title || card.uri}</p>
-        {card.description && <p className="line-clamp-2 text-sm text-zinc-600">{card.description}</p>}
-        <p className="truncate text-xs text-zinc-500">{card.uri}</p>
+        <p className="font-serif text-[16px] leading-snug font-semibold break-words text-ink">{card.title || card.uri}</p>
+        {card.description && <p className="line-clamp-2 text-[13px] leading-snug text-ink-2">{card.description}</p>}
+        <p className="truncate text-[12px] text-accent">{card.uri}</p>
       </div>
     </div>
   );
   return (
-    <div className="rounded-lg border border-zinc-200 bg-white p-4">
-      <h2 className="mb-2 text-xs font-medium text-zinc-500">링크</h2>
+    <div className="rounded-2xl border border-line-soft bg-surface p-5 sm:px-7">
+      <h2 className="mb-3 text-[13px] font-semibold text-ink-2">링크</h2>
       {href ? (
-        <a href={href} target="_blank" rel="noreferrer noopener" className="block rounded hover:bg-zinc-50">
+        <a href={href} target="_blank" rel="noreferrer noopener" className="-m-2 block rounded-xl p-2 hover:bg-canvas">
           {body}
         </a>
       ) : (
@@ -226,8 +242,8 @@ function Card({ card }: { card: LinkCard }) {
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <>
-      <dt className="pt-2 text-xs text-zinc-500 first:pt-0 sm:pt-0 sm:text-sm">{label}</dt>
-      <dd className="pb-1 sm:pb-0">{children}</dd>
+      <dt className="pt-3 text-[12px] text-mist sm:border-t sm:border-line-soft sm:py-2.5 sm:text-[13px] sm:first-of-type:border-0">{label}</dt>
+      <dd className="pb-1 sm:border-t sm:border-line-soft sm:py-2.5 sm:[&:nth-of-type(1)]:border-0">{children}</dd>
     </>
   );
 }
