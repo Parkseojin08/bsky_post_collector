@@ -1,0 +1,18 @@
+diff --git a/dist/xrpc/retry.js b/dist/xrpc/retry.js
+index 7fb2215f77de4d8027fdd0bedb48e53b5693c579..990d8bca8d07a42cbfb92d0732e4e3902d936d1b 100644
+--- a/dist/xrpc/retry.js
++++ b/dist/xrpc/retry.js	
+@@ -8,7 +8,12 @@ export function resolveRetry(policy) {
+     };
+ }
+ export function isRetryableStatus(status) {
+-    return status !== undefined && RETRYABLE_HTTP_STATUS_CODES.has(status);
++    // Post Collector patch: @atproto/lex 0.8 exports this as a frozen array (0.3 had a Set).
++    if (status === undefined)
++        return false;
++    return typeof RETRYABLE_HTTP_STATUS_CODES.has === 'function'
++        ? RETRYABLE_HTTP_STATUS_CODES.has(status)
++        : RETRYABLE_HTTP_STATUS_CODES.includes(status);
+ }
+ export function isAbortError(err) {
+     return err instanceof Error && err.name === 'AbortError';

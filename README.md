@@ -12,7 +12,7 @@ Bluesky 게시글(`app.bsky.feed.post`) 이벤트를 Jetstream v2로 받아 Post
 | DB | PostgreSQL |
 | ORM | Drizzle ORM 1.0.0-rc.6, drizzle-kit 1.0.0-rc.6 |
 | DB 드라이버 | postgres.js |
-| Jetstream | Jetstream v2, 공식 SDK `@bsky/jetstream` |
+| Jetstream | Jetstream v2, 공식 SDK `@bsky/jetstream` (아카이브 재시도 판정 한 줄을 `backend/patches/`로 고침, `bun install`이 자동 적용) |
 | 프론트엔드 | Vite, React, TypeScript, Tailwind CSS, anime.js |
 
 ## 구조

@@ -22,5 +22,8 @@
     "@types/express": "^5.0.6",
     "drizzle-kit": "1.0.0-rc.6",
     "typescript": "^7.0.2"
+  },
+  "patchedDependencies": {
+    "@bsky/jetstream@1.0.0": "patches/@bsky%2Fjetstream@1.0.0.patch"
   }
 }
