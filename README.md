@@ -198,6 +198,7 @@ frontend/                # Vite + React + TS, 따로 설치·실행
    │  ├─ CollectorRow.tsx # 상태 탭의 수집기 한 줄 (PC 표, 휴대폰 카드)
    │  ├─ BottomTabs.tsx  # 휴대폰 아래쪽 탭 바
    │  ├─ TabNav.tsx      # 넓은 화면 탭 (고른 탭 표시가 anime.js로 이동)
+   │  ├─ ErrorBoundary.tsx # 화면 오류 시 빈 화면 대신 오류 내용과 다시 불러오기
    │  ├─ Horizon.tsx     # 상태 탭 수평선 (수집기 seq 위치, 건너뛰는 구역, anime.js)
    │  ├─ StatusSummary.tsx # 왼쪽 막대·머리글 수집기 요약
    │  └─ ThemeToggle.tsx # 밝은·어두운 화면 토글
